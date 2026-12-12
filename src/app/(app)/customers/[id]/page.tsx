@@ -24,6 +24,7 @@ import { PageBar, Panel, StatStrip } from "../../_components/ui";
 import CustomerEditButton from "../CustomerEditButton";
 import CustomerBalanceButton from "../CustomerBalanceButton";
 import CustomerPackagesButton from "../CustomerPackagesButton";
+import RenewSubscriptionButton from "../RenewSubscriptionButton";
 import { getLang } from "@/lib/i18n";
 import { makeFmt } from "@/lib/i18n-shared";
 import { activeTimeZone, loadTimezone } from "@/lib/timezone";
@@ -701,7 +702,21 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
                             </small>
                           )}
                         </div>
-                        <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>{tx(STATUS_LABEL[p.status] ?? p.status)}</span>
+                        {p.isSubscription && manage ? (
+                          <div className="flex items-center gap-2">
+                            <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>
+                              {tx(STATUS_LABEL[p.status] ?? p.status)}
+                            </span>
+                            <RenewSubscriptionButton
+                              purchaseId={p.id}
+                              name={pickLocalizedName(p.packageNameSnapshot, f.en)}
+                            />
+                          </div>
+                        ) : (
+                          <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>
+                            {tx(STATUS_LABEL[p.status] ?? p.status)}
+                          </span>
+                        )}
                       </div>
                     );
                   })}

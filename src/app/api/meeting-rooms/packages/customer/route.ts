@@ -20,6 +20,7 @@ import {
 
 import { getActiveShiftForUser } from "@/lib/shift";
 import { applyBalanceChange, BalanceError } from "@/lib/customer-balance";
+import { loadTimezone } from "@/lib/timezone";
 
 import {
   getCurrentUser,
@@ -602,9 +603,10 @@ export async function POST(req: Request) {
       }
 
       /*
-       * Monthly subscription: the owner picks the range when he sells it, and
-       * the hours included are the daily allowance times the days in that
-       * range. Nothing here is fixed in code.
+       * Monthly subscription: one calendar month starting on the day it is
+       * sold, at the price and daily hours the owner set. Nothing here is
+       * typed by hand, and a renewal repeats the same terms for the next
+       * month.
        */
       let subscriptionStartsOn: string | null = null;
       let subscriptionEndsOn: string | null = null;
@@ -613,38 +615,37 @@ export async function POST(req: Request) {
       let expiresAt: Date | null = null;
 
       if (pkg.isSubscription) {
-        const rawStart = String(body.subscriptionStartsOn ?? "").slice(0, 10);
-        const rawEnd = String(body.subscriptionEndsOn ?? "").slice(0, 10);
-        const startDay = new Date(rawStart + "T00:00:00Z");
-        const endDay = new Date(rawEnd + "T00:00:00Z");
-        const dateShape = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
-
-        if (
-          !dateShape.test(rawStart) ||
-          !dateShape.test(rawEnd) ||
-          Number.isNaN(startDay.getTime()) ||
-          Number.isNaN(endDay.getTime()) ||
-          endDay.getTime() < startDay.getTime()
-        ) {
-          throw new SaleError(
-            "A subscription needs a from date and a to date, with the end on or after the start.",
-            400,
-          );
+        hoursPerDay = Number(pkg.hoursPerDay);
+        if (!Number.isFinite(hoursPerDay) || hoursPerDay <= 0) {
+          throw new SaleError("This subscription has no hours per day.", 500);
         }
+
+        const timezone = await loadTimezone();
+        const today = new Intl.DateTimeFormat("en-CA", {
+          timeZone: timezone,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(paymentDate);
+
+        // en-CA formats as YYYY-MM-DD, the date the customer is standing in.
+        const startDay = new Date(today + "T00:00:00Z");
+        const endDay = new Date(
+          Date.UTC(
+            startDay.getUTCFullYear(),
+            startDay.getUTCMonth() + 1,
+            startDay.getUTCDate() - 1,
+          ),
+        );
 
         const days =
           Math.floor(
             (endDay.getTime() - startDay.getTime()) / (24 * 60 * 60 * 1000),
           ) + 1;
 
-        hoursPerDay = Number(pkg.hoursPerDay);
-        if (!Number.isFinite(hoursPerDay) || hoursPerDay <= 0) {
-          throw new SaleError("This subscription has no hours per day.", 500);
-        }
-
         purchasedHours = Math.round(hoursPerDay * days * 100) / 100;
-        subscriptionStartsOn = rawStart;
-        subscriptionEndsOn = rawEnd;
+        subscriptionStartsOn = today;
+        subscriptionEndsOn = endDay.toISOString().slice(0, 10);
         expiresAt = new Date(endDay.getTime() + 24 * 60 * 60 * 1000 - 1);
       } else if (pkg.validityDays && pkg.validityDays > 0) {
         expiresAt = new Date(

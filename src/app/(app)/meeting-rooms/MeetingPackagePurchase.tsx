@@ -63,8 +63,6 @@ export default function MeetingPackagePurchase({
   const [catalog, setCatalog] = useState<MeetingPackageDefinition[]>([]);
   const [packageId, setPackageId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PayMethod>("cash");
-  const [subStart, setSubStart] = useState("");
-  const [subEnd, setSubEnd] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -95,24 +93,27 @@ export default function MeetingPackagePurchase({
 
   const selectedPackage = catalog.find((pkg) => pkg.id === Number(packageId));
   const selectedIsSubscription = selectedPackage?.isSubscription === true;
-  const subscriptionDays = (() => {
-    if (!subStart || !subEnd) return 0;
-    const start = new Date(subStart + "T00:00:00Z").getTime();
-    const end = new Date(subEnd + "T00:00:00Z").getTime();
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 0;
-    return Math.floor((end - start) / 86400000) + 1;
+
+  /*
+   * One calendar month from today. The server computes the same period when
+   * the sale is saved; this is only what the desk sees before confirming.
+   */
+  const monthPeriod = (() => {
+    const now = new Date();
+    const start = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+    const end = new Date(
+      Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate() - 1),
+    );
+    const days = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    return { start: iso(start), end: iso(end), days };
   })();
+
   const subscriptionHours =
-    subscriptionDays > 0
-      ? subscriptionDays * Number(selectedPackage?.hoursPerDay ?? 0)
-      : 0;
+    monthPeriod.days * Number(selectedPackage?.hoursPerDay ?? 0);
 
   async function sellPackage() {
     if (!customerId || !packageId || saving) return;
-    if (selectedIsSubscription && subscriptionDays <= 0) {
-      setError(tx("Pick the subscription's from and to dates first."));
-      return;
-    }
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -126,9 +127,6 @@ export default function MeetingPackagePurchase({
           packageId: Number(packageId),
           paymentMethod,
           purchasedAt: new Date().toISOString(),
-          ...(selectedIsSubscription
-            ? { subscriptionStartsOn: subStart, subscriptionEndsOn: subEnd }
-            : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -213,10 +211,10 @@ export default function MeetingPackagePurchase({
                       <div className="text-sm font-semibold text-slate-800">{pickLocalizedName(selected.name, f.en)}</div>
                       <div className="text-xs text-slate-500">
                         {selected.isSubscription
-                          ? `${formatHoursLabel(Number(selected.hoursPerDay ?? 0), f.en)} ${f.en ? "per day" : "كل يوم"}${
-                              subscriptionDays > 0
-                                ? ` · ${subscriptionDays} ${f.en ? "days" : "يوم"} · ${formatHoursLabel(subscriptionHours, f.en)}`
-                                : ""
+                          ? `${formatHoursLabel(Number(selected.hoursPerDay ?? 0), f.en)} ${f.en ? "per day" : "كل يوم"} · ${
+                              f.en
+                                ? `one month from today, ${monthPeriod.start} to ${monthPeriod.end} (${monthPeriod.days} days, ${formatHoursLabel(subscriptionHours, f.en)})`
+                                : `شهر واحد من النهارده، من ${monthPeriod.start} لـ ${monthPeriod.end} (${monthPeriod.days} يوم، ${formatHoursLabel(subscriptionHours, f.en)})`
                             }`
                           : `${Number(selected.totalHours)} ${f.en ? "package hours" : "ساعة في الباقة"}${
                               selected.validityDays
@@ -231,37 +229,6 @@ export default function MeetingPackagePurchase({
                   </div>
                 ) : null;
               })()}
-              {selectedIsSubscription && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="label" htmlFor="meeting-sub-start">
-                      {f.en ? "From" : "من تاريخ"}
-                    </label>
-                    <input
-                      id="meeting-sub-start"
-                      className="input w-full"
-                      type="date"
-                      value={subStart}
-                      disabled={saving}
-                      onChange={(e) => setSubStart(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="label" htmlFor="meeting-sub-end">
-                      {f.en ? "To" : "إلى تاريخ"}
-                    </label>
-                    <input
-                      id="meeting-sub-end"
-                      className="input w-full"
-                      type="date"
-                      value={subEnd}
-                      disabled={saving}
-                      onChange={(e) => setSubEnd(e.target.value)}
-                    />
-                  </div>
-                </div>
-              )}
-
               <div>
                 <label className="label" htmlFor="meeting-package-payment">{tx("Payment method")}</label>
                 <select
@@ -281,13 +248,7 @@ export default function MeetingPackagePurchase({
                 type="button"
                 className="btn btn-primary w-full justify-center"
                 onClick={sellPackage}
-                disabled={
-                  saving ||
-                  loadingPackages ||
-                  !packageId ||
-                  catalog.length === 0 ||
-                  (selectedIsSubscription && subscriptionDays <= 0)
-                }
+                disabled={saving || loadingPackages || !packageId || catalog.length === 0}
               >
                 {saving ? tx("Selling package…") : tx("Confirm package sale")}
               </button>

@@ -327,7 +327,14 @@ export async function POST(
               .select({
                 total: sql<string>`
                   coalesce(
-                    sum(${bookings.total}),
+                    sum(
+                      ${bookings.total} - coalesce((
+                        select -sum(t.amount)
+                        from customer_balance_transactions t
+                        where t.booking_id = ${bookings.id}
+                          and t.type = 'payment'
+                      ), 0)
+                    ),
                     0
                   )
                 `,

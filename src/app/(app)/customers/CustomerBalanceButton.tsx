@@ -17,9 +17,13 @@ type Tx = {
 
 const TYPE_LABEL: Record<string, string> = {
   deposit: "Top-up",
-  payment: "Payment",
+  topup: "Top-up",
+  payment: "Paid from balance",
+  spend: "Paid from balance",
+  charge: "Paid from balance",
   refund: "Refund",
   adjustment: "Adjustment",
+  on_account: "On account (debt)",
 };
 
 export default function CustomerBalanceButton({

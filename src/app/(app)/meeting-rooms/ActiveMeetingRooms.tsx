@@ -68,6 +68,8 @@ type CheckoutState = {
   paymentMethod: "cash" | "visa" | "instapay" | "balance";
   discountAmount: string;
   paidAmount: string;
+  /** Leave the rest as debt on the customer's account. */
+  onAccount: boolean;
 };
 
 type AdjustmentState = {
@@ -387,10 +389,21 @@ export default function ActiveMeetingRooms({
       return;
     }
 
-    if (
-      !Number.isFinite(paid) ||
-      paid < total
-    ) {
+    if (!Number.isFinite(paid) || paid < 0) {
+      setActionError(tx("Enter a valid paid amount."));
+      return;
+    }
+
+    if (checkout.onAccount && paid > total) {
+      setActionError(
+        (f.en
+          ? `The paid part cannot be more than the total of ${money(total)} ${currency}.`
+          : `المدفوع مش ممكن يزيد عن الإجمالي ${money(total)} ${currency}.`),
+      );
+      return;
+    }
+
+    if (!checkout.onAccount && paid < total) {
       setActionError(
         (f.en ? `Paid amount must be at least ${money(total)} ${currency}.` : `المبلغ المدفوع لازم يكون ${money(total)} ${currency} على الأقل.`),
       );
@@ -414,6 +427,7 @@ export default function ActiveMeetingRooms({
               checkout.paymentMethod,
             discountAmount,
             paidAmount: paid,
+            onAccount: checkout.onAccount,
           }),
         },
       );
@@ -850,6 +864,7 @@ export default function ActiveMeetingRooms({
                         paidAmount: money(
                           session.grandTotal,
                         ),
+                        onAccount: false,
                       });
                     }}
                     disabled={checkingOut || adjusting || cancellingId !== null}
@@ -1270,6 +1285,44 @@ export default function ActiveMeetingRooms({
                 </div>
               </div>
 
+              <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-4 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={checkout.onAccount}
+                  disabled={checkingOut}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+
+                    setCheckout((current) => {
+                      if (!current) return null;
+
+                      const total = Math.max(
+                        0,
+                        Number(current.session.grandTotal) -
+                          Math.max(0, Number(current.discountAmount) || 0),
+                      );
+
+                      return {
+                        ...current,
+                        onAccount: checked,
+                        paidAmount: checked ? "0.00" : money(total),
+                      };
+                    });
+                  }}
+                />
+                <span>
+                  <span className="block text-sm font-bold text-slate-800">
+                    {f.en ? "On the customer's account (debt)" : "على الحساب (مديونية)"}
+                  </span>
+                  <span className="block text-xs text-slate-500 mt-1">
+                    {f.en
+                      ? "Whatever is not paid now becomes debt on the customer, and shows on his page as an unpaid line."
+                      : "اللي مش هيتدفع دلوقتي بيتسجل مديونية على العميل، وبيظهر في صفحته كسطر غير مدفوع."}
+                  </span>
+                </span>
+              </label>
+
               <div>
                 <label
                   htmlFor="meeting-room-discount"
@@ -1375,6 +1428,17 @@ export default function ActiveMeetingRooms({
                         label={tx("Remaining")}
                         value={`${money(due)} ${currency}`}
                       />
+                      {checkout.onAccount && (
+                        <Row
+                          label={
+                            f.en
+                              ? "Goes on the customer's account"
+                              : "هيتسجل على حساب العميل"
+                          }
+                          value={`${money(due)} ${currency}`}
+                          strong
+                        />
+                      )}
                       <div className="border-t border-slate-200 pt-2">
                         <Row
                           label={tx("Change")}

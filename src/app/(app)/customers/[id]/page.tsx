@@ -157,6 +157,8 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
     db
       .select({
         id: meetingRoomReservations.id,
+        bookingId: meetingRoomReservations.bookingId,
+        durationHours: meetingRoomReservations.durationHours,
         startAt: meetingRoomReservations.startAt,
         endAt: meetingRoomReservations.endAt,
         total: meetingRoomReservations.totalAmount,
@@ -218,6 +220,20 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
 
   const bookingById = new Map(visits.map((v) => [v.id, v]));
 
+  // A meeting room session is a customer booking too, so its debt line should
+  // read as the room and the hours booked, not as a plain session.
+  const roomByBooking = new Map<
+    number,
+    { roomName: string; hours: number }
+  >();
+  for (const reservation of reservations) {
+    if (!reservation.bookingId) continue;
+    roomByBooking.set(reservation.bookingId, {
+      roomName: reservation.roomName,
+      hours: Number(reservation.durationHours ?? 0),
+    });
+  }
+
   // ---------------------------------------------------------------------
   // DEBT, ITEMISED
   //
@@ -275,7 +291,13 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
     if (seat > 0) {
       lines.push({
         key: `b${bookingId}-seat`,
-        label: `${tx("جلسة")}${booking?.deskName ? ` · ${booking.deskName}` : ""}`,
+        label: roomByBooking.has(bookingId)
+          ? `${f.en ? "Meeting room" : "قاعة الاجتماعات"} · ${
+              roomByBooking.get(bookingId)?.roomName ?? ""
+            } · ${roomByBooking.get(bookingId)?.hours ?? 0} ${
+              f.en ? "hours" : "ساعات"
+            }`
+          : `${tx("جلسة")}${booking?.deskName ? ` · ${booking.deskName}` : ""}`,
         qty: null,
         amount: seat,
       });

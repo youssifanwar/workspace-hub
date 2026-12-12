@@ -6,6 +6,7 @@ import {
   auditLogs,
   bookingItems,
   bookings,
+  customers,
   meetingRoomCalendars,
   meetingRoomReservations,
 } from "@/db/schema";
@@ -33,6 +34,7 @@ type RequestBody = {
   paidAmount?: number | string;
   paymentMethod?: string;
   discountAmount?: number | string;
+  onAccount?: unknown;
 };
 
 type CalendarEventToDelete = {
@@ -49,6 +51,7 @@ type CheckoutResult = {
   grandTotal: number;
   paidAmount: number;
   changeAmount: number;
+  debtAmount: number;
   itemCount: number;
   googleEventToDelete: CalendarEventToDelete | null;
 };
@@ -151,6 +154,8 @@ export async function POST(
       );
     }
 
+    const onAccount = body.onAccount === true;
+
     const result: CheckoutResult = await db.transaction(async (tx) => {
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(29003, ${reservationId})`,
@@ -233,6 +238,7 @@ export async function POST(
           changeAmount: roundMoney(
             Number(closedBooking?.changeAmount ?? 0),
           ),
+          debtAmount: 0,
           itemCount: closedItems.reduce(
             (sum, item) => sum + Number(item.quantity),
             0,
@@ -281,6 +287,16 @@ export async function POST(
           "This meeting room session does not belong to your active shift.",
         );
       }
+
+      const [customerRow] = await tx
+        .select({ balance: customers.balance })
+        .from(customers)
+        .where(eq(customers.id, booking.customerId))
+        .limit(1);
+
+      const customerBalance = roundMoney(
+        Number(customerRow?.balance ?? 0),
+      );
 
       const items = await tx
         .select({
@@ -336,31 +352,78 @@ export async function POST(
       );
 
       const payFromBalance = paymentMethod === "balance";
-      const paidAmount = payFromBalance
-        ? grandTotal
-        : roundMoney(requestedPaidAmount ?? grandTotal);
 
-      if (paidAmount < grandTotal) {
-        throw new Error(
-          `Insufficient payment. Total is ${grandTotal.toFixed(2)} and paid amount is ${paidAmount.toFixed(2)}.`,
-        );
+      // Paying from the balance uses whatever credit the customer has, and
+      // never more than the bill.
+      const creditApplied = payFromBalance
+        ? roundMoney(Math.max(0, Math.min(customerBalance, grandTotal)))
+        : 0;
+
+      let paidAmount: number;
+      let changeAmount = 0;
+      let debtAmount = 0;
+
+      if (onAccount) {
+        /*
+         * "On the customer's account": whatever is not paid now becomes debt
+         * on the customer, the same way a session checkout does it. The paid
+         * part can be zero, and a balance payment only covers what the
+         * credit actually reaches.
+         */
+        paidAmount = payFromBalance
+          ? creditApplied
+          : roundMoney(requestedPaidAmount ?? 0);
+
+        if (paidAmount > grandTotal) {
+          throw new Error(
+            `Paid amount cannot be more than the total of ${grandTotal.toFixed(2)} when the rest goes on the customer's account.`,
+          );
+        }
+
+        debtAmount = roundMoney(grandTotal - paidAmount);
+      } else {
+        paidAmount = payFromBalance
+          ? grandTotal
+          : roundMoney(requestedPaidAmount ?? grandTotal);
+
+        if (paidAmount < grandTotal) {
+          throw new Error(
+            `Insufficient payment. Total is ${grandTotal.toFixed(2)} and paid amount is ${paidAmount.toFixed(2)}.`,
+          );
+        }
+
+        changeAmount = roundMoney(paidAmount - grandTotal);
       }
-
-      const changeAmount = roundMoney(paidAmount - grandTotal);
       const checkedOutAt = new Date();
 
       // Pay from the customer's prepaid balance, atomically with the
       // checkout: if the balance can't cover it the whole checkout rolls
       // back with a clear "Not enough balance" error.
-      if (payFromBalance && grandTotal > 0) {
+      if (payFromBalance && creditApplied > 0) {
         await applyBalanceChange(tx, {
           customerId: booking.customerId,
-          delta: -grandTotal,
+          delta: -creditApplied,
           type: "payment",
           shiftId: activeShift.id,
           userId: user.id,
           bookingId: booking.id,
-          note: `Meeting room session #${booking.id}`,
+          note:
+            debtAmount > 0
+              ? `Meeting room session #${booking.id} (part paid from balance)`
+              : `Meeting room session #${booking.id}`,
+        });
+      }
+
+      if (debtAmount > 0) {
+        await applyBalanceChange(tx, {
+          customerId: booking.customerId,
+          delta: -debtAmount,
+          type: "on_account",
+          shiftId: activeShift.id,
+          userId: user.id,
+          bookingId: booking.id,
+          note: `Meeting room session #${booking.id} (pay later)`,
+          allowDebt: true,
         });
       }
 
@@ -407,7 +470,9 @@ export async function POST(
           grandTotal: grandTotal.toFixed(2),
           paidAmount: paidAmount.toFixed(2),
           changeAmount: changeAmount.toFixed(2),
+          debtAmount: debtAmount.toFixed(2),
           paymentMethod,
+          onAccount,
           itemCount: items.reduce(
             (sum, item) => sum + Number(item.quantity),
             0,
@@ -440,6 +505,7 @@ export async function POST(
         grandTotal,
         paidAmount,
         changeAmount,
+        debtAmount,
         itemCount: items.reduce(
           (sum, item) => sum + Number(item.quantity),
           0,
@@ -473,6 +539,8 @@ export async function POST(
       discountAmount: Number(requestedDiscountAmount).toFixed(2),
       paidAmount: result.paidAmount.toFixed(2),
       changeAmount: result.changeAmount.toFixed(2),
+      debtAmount: result.debtAmount.toFixed(2),
+      onAccount,
       paymentMethod,
       itemCount: result.itemCount,
       invoiceUrl: result.bookingId ? `/invoice/${result.bookingId}` : null,

@@ -72,7 +72,8 @@ type CheckoutState = {
 
 type AdjustmentState = {
   session: ActiveSession;
-  mode: "people" | "hours";
+  /** hours = add time, hours_down = give time back. */
+  mode: "people" | "hours" | "hours_down";
   amount: string;
 };
 
@@ -492,6 +493,30 @@ export default function ActiveMeetingRooms({
       return;
     }
 
+    if (
+      adjustment.mode === "hours_down" &&
+      amount >= adjustment.session.durationHours
+    ) {
+      setAdjustmentError(
+        tx("A meeting room session must stay at least 1 hour."),
+      );
+      return;
+    }
+
+    if (adjustment.mode === "hours_down") {
+      const startedAt = new Date(adjustment.session.startAt).getTime();
+      const elapsedHours = Number.isFinite(startedAt)
+        ? (Date.now() - startedAt) / 3_600_000
+        : 0;
+
+      if (adjustment.session.durationHours - amount <= elapsedHours) {
+        setAdjustmentError(
+          tx("The session already ran longer than that."),
+        );
+        return;
+      }
+    }
+
     setAdjusting(true);
     setAdjustmentError(null);
 
@@ -508,7 +533,9 @@ export default function ActiveMeetingRooms({
             action:
               adjustment.mode === "people"
                 ? "add_people"
-                : "add_hours",
+                : adjustment.mode === "hours_down"
+                  ? "remove_hours"
+                  : "add_hours",
             amount,
           }),
         },
@@ -784,6 +811,31 @@ export default function ActiveMeetingRooms({
                     >
                       {tx("⏱️ Add Time")}
                     </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-ghost border border-slate-200 py-3 col-span-2"
+                      onClick={() => {
+                        setAdjustmentError(null);
+                        setAdjustment({
+                          session,
+                          mode: "hours_down",
+                          amount: "1",
+                        });
+                      }}
+                      disabled={
+                        checkingOut ||
+                        adjusting ||
+                        Number(session.durationHours) <= 1
+                      }
+                      title={
+                        Number(session.durationHours) <= 1
+                          ? tx("The session is already at its shortest length.")
+                          : tx("Give time back if the customer finishes early")
+                      }
+                    >
+                      {tx("⏱️ Reduce Time")}
+                    </button>
                   </div>
 
                   <button
@@ -1020,7 +1072,9 @@ export default function ActiveMeetingRooms({
                 >
                   {adjustment.mode === "people"
                     ? tx("Additional people")
-                    : tx("Additional hours")}
+                    : adjustment.mode === "hours_down"
+                      ? tx("Hours to remove")
+                      : tx("Additional hours")}
                 </label>
                 <input
                   id="meeting-room-adjustment"
@@ -1058,7 +1112,12 @@ export default function ActiveMeetingRooms({
                 const newHours =
                   adjustment.mode === "hours"
                     ? adjustment.session.durationHours + validAmount
-                    : adjustment.session.durationHours;
+                    : adjustment.mode === "hours_down"
+                      ? Math.max(
+                          0,
+                          adjustment.session.durationHours - validAmount,
+                        )
+                      : adjustment.session.durationHours;
 
                 return (
                   <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2">
@@ -1071,7 +1130,9 @@ export default function ActiveMeetingRooms({
                       value={`${newHours}${tx("h")}`}
                     />
                     <div className="border-t border-slate-200 pt-2 text-sm text-slate-500">
-                      {tx("The server will recalculate the room pricing tier and total before saving.")}
+                      {adjustment.mode === "hours_down"
+                        ? tx("The room price and the customer's bill drop with the shorter time, and package hours come back to the package.")
+                        : tx("The server will recalculate the room pricing tier and total before saving.")}
                     </div>
                   </div>
                 );
@@ -1108,7 +1169,9 @@ export default function ActiveMeetingRooms({
                   ? tx("Saving...")
                   : adjustment.mode === "people"
                     ? tx("Add People")
-                    : tx("Add Time")}
+                    : adjustment.mode === "hours_down"
+                      ? tx("Reduce Time")
+                      : tx("Add Time")}
               </button>
             </div>
           </div>

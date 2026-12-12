@@ -32,6 +32,9 @@ type CreatePackageBody = {
   discountPercent?: unknown;
   price?: unknown;
   validityDays?: unknown;
+  /** Monthly subscription shape: hours included per day. */
+  isSubscription?: unknown;
+  hoursPerDay?: unknown;
   description?: unknown;
 };
 
@@ -418,10 +421,32 @@ export async function POST(
      * HOURS
      * ---------------------------------------------------------------------- */
 
-    const totalHours =
-      parsePositiveNumber(
-        body.totalHours,
+    /*
+     * A monthly subscription is sold with a date range chosen per customer, so
+     * the template only carries the daily allowance. Its own "total hours" is
+     * that daily figure; the purchase multiplies it by the days sold.
+     */
+    const isSubscription = body.isSubscription === true;
+
+    const hoursPerDay = isSubscription
+      ? parsePositiveNumber(body.hoursPerDay)
+      : null;
+
+    if (isSubscription && hoursPerDay === null) {
+      return NextResponse.json(
+        {
+          error:
+            "A subscription needs the hours included per day.",
+        },
+        { status: 400 },
       );
+    }
+
+    const totalHours = isSubscription
+      ? hoursPerDay
+      : parsePositiveNumber(
+          body.totalHours,
+        );
 
     if (totalHours === null) {
       return NextResponse.json(
@@ -567,6 +592,13 @@ export async function POST(
                     price.toFixed(2),
 
                   validityDays,
+
+                  isSubscription,
+
+                  hoursPerDay:
+                    hoursPerDay !== null
+                      ? hoursPerDay.toFixed(2)
+                      : null,
 
                   description,
 

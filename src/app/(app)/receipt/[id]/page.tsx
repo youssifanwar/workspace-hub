@@ -47,6 +47,7 @@ export default async function BalanceReceiptPage({ params }: { params: Promise<{
     payment: ["Payment from balance", "دفع من الرصيد"],
     refund: ["Refund to balance", "استرداد للرصيد"],
     adjustment: ["Balance adjustment", "تعديل رصيد"],
+    on_account: ["On account (debt)", "على الحساب (مديونية)"],
   };
   const title = typeLabel[row.type]?.[f.en ? 0 : 1] ?? row.type;
   const amount = Number(row.amount);

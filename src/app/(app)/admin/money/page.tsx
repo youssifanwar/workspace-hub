@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { getCurrentUser, isOwner } from "@/lib/auth";
+import { getExpectedDrawerCash } from "@/lib/drawer-cash";
 import { getLang } from "@/lib/i18n";
 import { makeFmt } from "@/lib/i18n-shared";
 import { activeTimeZone, loadTimezone } from "@/lib/timezone";
@@ -299,7 +300,6 @@ export default async function MoneyHistoryPage({
   }
 
   const net = round2(revenue - expensesOut);
-  const drawerCash = round2(cash + topUps - expensesOut - bankOut + bankIn);
 
   const dayRows = ((daysRes.rows ?? []) as Array<Record<string, unknown>>).map((r) => ({
     day: String(r.day).slice(0, 10),
@@ -308,6 +308,23 @@ export default async function MoneyHistoryPage({
   }));
 
   const shifts = (shiftRes.rows ?? []) as Array<Record<string, unknown>>;
+
+  // The physical drawer, from the same bank-free helper the shift page and the
+  // expenses page use. There is one drawer, so the day's position is the latest
+  // shift's: opening cash + cash takings + cash top-ups - cash expenses. Bank
+  // deposits and withdrawals are their own ledger and never enter this figure.
+  const latestShift = shifts.length > 0 ? shifts[shifts.length - 1] : null;
+  const drawerCash = latestShift
+    ? await getExpectedDrawerCash(
+        db,
+        Number(latestShift.id),
+        num(latestShift.opening_cash),
+      )
+    : round2(cash + topUps - expensesOut);
+  const drawerShift =
+    latestShift === null
+      ? null
+      : `#${Number(latestShift.id)} · ${String(latestShift.staff ?? "—")}`;
 
   const shiftsByDay = new Map<number, string>();
   for (const s of shifts) {
@@ -415,7 +432,7 @@ export default async function MoneyHistoryPage({
               <div className="v2-list-row"><div><b>{tx("إيداع بنك")}</b></div><b>{f.money(bankOut)}</b></div>
               <div className="v2-list-row"><div><b>{tx("سحب بنك")}</b></div><b>{f.money(bankIn)}</b></div>
               <div className="v2-list-row"><div><b>{tx("تعديلات واسترجاعات")}</b></div><b>{f.money(adjustments)}</b></div>
-              <div className="v2-list-row"><div><b>{tx("الكاش اللي المفروض في الدرج")}</b><small>{tx("كاش + شحن − مصروفات − بنك")}</small></div><b>{f.money(drawerCash)}</b></div>
+              <div className="v2-list-row"><div><b>{tx("الكاش اللي المفروض في الدرج")}</b><small>{drawerShift ? `${tx("آخر شيفت")} ${drawerShift} · ${tx("كاش الافتتاح + كاش − مصروفات")}` : tx("كاش − مصروفات")}</small></div><b>{f.money(drawerCash)}</b></div>
             </div>
           </Panel>
 

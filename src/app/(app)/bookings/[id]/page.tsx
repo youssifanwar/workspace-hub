@@ -63,6 +63,8 @@ export default async function BookingDetail({
     .select({
       id: bookings.id,
 
+      customerId: bookings.customerId,
+
       status:
         bookings.status,
 
@@ -212,110 +214,8 @@ export default async function BookingDetail({
           ),
           eq(
             customerSubscriptions.customerId,
-            customers.id,
+            row.customerId,
           ),
-        ),
-      )
-      .limit(1);
-
-    if (subscriptionRow) {
-      const [
-        balanceRow,
-      ] = await db
-        .select({
-          balance:
-            sql<string>`
-              COALESCE(
-                SUM(
-                  ${subscriptionUsageLedger.hoursDelta}
-                ),
-                0
-              )
-            `,
-        })
-        .from(
-          subscriptionUsageLedger,
-        )
-        .where(
-          eq(
-            subscriptionUsageLedger.subscriptionId,
-            subscriptionRow.id,
-          ),
-        );
-
-      subscription = {
-        id:
-          subscriptionRow.id,
-
-        packageName:
-          subscriptionRow.packageName,
-
-        totalHours:
-          Number(
-            subscriptionRow.totalHours,
-          ),
-
-        price:
-          Number(
-            subscriptionRow.price,
-          ),
-
-        validityDays:
-          subscriptionRow.validityDays,
-
-        startsAt:
-          subscriptionRow.startsAt,
-
-        expiresAt:
-          subscriptionRow.expiresAt,
-
-        remainingHours:
-          Number(
-            balanceRow?.balance ??
-              0,
-          ),
-      };
-    }
-  }
-
-  if (
-    row.billingMode ===
-      "package" &&
-    row.subscriptionId &&
-    !subscription
-  ) {
-    const [
-      subscriptionRow,
-    ] = await db
-      .select({
-        id:
-          customerSubscriptions.id,
-
-        packageName:
-          customerSubscriptions.packageNameSnapshot,
-
-        totalHours:
-          customerSubscriptions.totalHoursSnapshot,
-
-        price:
-          customerSubscriptions.priceSnapshot,
-
-        validityDays:
-          customerSubscriptions.validityDaysSnapshot,
-
-        startsAt:
-          customerSubscriptions.startsAt,
-
-        expiresAt:
-          customerSubscriptions.expiresAt,
-      })
-      .from(
-        customerSubscriptions,
-      )
-      .where(
-        eq(
-          customerSubscriptions.id,
-          row.subscriptionId,
         ),
       )
       .limit(1);

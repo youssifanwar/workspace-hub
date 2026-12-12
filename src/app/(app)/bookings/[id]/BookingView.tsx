@@ -641,7 +641,7 @@ export default function BookingView({
 
                   <PackageInfo
                     label={tx("This session")}
-                    value={`${billableHours}{tx("h")}`}
+                    value={`${billableHours} ${tx(billableHours === 1 ? "hour" : "hours")}`}
                   />
 
                   <PackageInfo

@@ -32,7 +32,7 @@ const NAV: NavItem[] = [
   { href: "/qr-codes", label: "أكواد QR", icon: "qr", group: "الكافيه والمبيعات" },
   { href: "/customers", label: "العملاء", icon: "users", group: "الإدارة" },
   { href: "/subscription-packages", label: "الباقات", icon: "ticket", group: "الإدارة" },
-  { href: "/bank", label: "البنك", icon: "bank", group: "الإدارة", needsShift: true },
+  { href: "/bank", label: "البنك", icon: "bank", group: "الإدارة", needsShift: true, roles: ["admin"], ownerOnly: true },
   { href: "/expenses", label: "المصاريف والإيرادات", icon: "wallet", group: "الإدارة", needsShift: true },
   { href: "/reports", label: "التقارير", icon: "chart", group: "الإدارة", roles: ["admin", "manager"] },
   { href: "/admin", label: "لوحة المالك", icon: "shield", group: "الإدارة", roles: ["admin"], ownerOnly: true },

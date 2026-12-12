@@ -86,7 +86,7 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
 
   const tz = activeTimeZone();
 
-  const [ledgerRows, visits, fnbItems, reservations, subs, meetingPkgs] = await Promise.all([
+  const [ledgerRows, visits, fnbItems, bookingItemRows, reservations, subs, meetingPkgs] = await Promise.all([
     // Full balance ledger: every movement ever recorded for this customer.
     db
       .select({
@@ -139,6 +139,20 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
       .where(eq(bookings.customerId, customerId))
       .groupBy(bookingItems.nameSnapshot)
       .orderBy(desc(sql`coalesce(sum(${bookingItems.quantity} * ${bookingItems.unitPrice}), 0)`)),
+
+    // Every line of every session, so the debt can be itemised per product.
+    db
+      .select({
+        bookingId: bookingItems.bookingId,
+        id: bookingItems.id,
+        name: bookingItems.nameSnapshot,
+        qty: bookingItems.quantity,
+        unitPrice: bookingItems.unitPrice,
+      })
+      .from(bookingItems)
+      .innerJoin(bookings, eq(bookings.id, bookingItems.bookingId))
+      .where(eq(bookings.customerId, customerId))
+      .orderBy(bookingItems.bookingId, bookingItems.id),
 
     db
       .select({
@@ -193,54 +207,176 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
     ledger.filter((row) => row.amount < 0 && (row.type === "payment" || row.type === "spend" || row.type === "charge")).reduce((sum, row) => sum + -row.amount, 0),
   );
 
-  // How much of each session was covered by the customer's balance, and how
-  // much of it was left on the account to pay later.
+  // How much of each session was covered by the customer's balance.
   const creditByBooking = new Map<number, number>();
-  const debtByBooking = new Map<number, number>();
   for (const row of ledger) {
     if (!row.bookingId || row.amount >= 0) continue;
-    if (row.type === "on_account") {
-      debtByBooking.set(row.bookingId, round2((debtByBooking.get(row.bookingId) ?? 0) + -row.amount));
-      continue;
-    }
+    if (row.type === "on_account") continue;
     if (row.type !== "payment" && row.type !== "spend" && row.type !== "charge") continue;
     creditByBooking.set(row.bookingId, round2((creditByBooking.get(row.bookingId) ?? 0) + -row.amount));
   }
 
   const bookingById = new Map(visits.map((v) => [v.id, v]));
 
-  // Debt broken down by where it came from: sessions, café items, other.
-  // Any movement that left the account below zero counts as debt, whether it
-  // was recorded as "pay later" today or as a plain payment in older data.
-  let debtFromSessions = 0;
-  let debtFromFnb = 0;
-  let debtFromOther = 0;
+  // ---------------------------------------------------------------------
+  // DEBT, ITEMISED
+  //
+  // Any ledger movement that left the account below zero is money the
+  // customer still owes. It is split back onto the actual lines of the
+  // session that created it: the seat charge plus every drink/food line, so
+  // the page shows "Pepsi x1, Latte x2, session 1 hour" instead of one
+  // category total. When part of a session was settled, the settled amount
+  // is spread over its lines in proportion and the last line absorbs the
+  // rounding, so the unpaid column always adds up to the debt exactly.
+  // ---------------------------------------------------------------------
+  type DebtLine = {
+    key: string;
+    date: Date | null;
+    bookingId: number | null;
+    label: string;
+    qty: number | null;
+    amount: number;
+    unpaid: number;
+  };
+
+  const itemsByBooking = new Map<number, Array<{ id: number; name: string; qty: number; unitPrice: number }>>();
+  for (const item of bookingItemRows) {
+    const list = itemsByBooking.get(item.bookingId) ?? [];
+    list.push({
+      id: item.id,
+      name: item.name,
+      qty: Number(item.qty ?? 0),
+      unitPrice: Number(item.unitPrice ?? 0),
+    });
+    itemsByBooking.set(item.bookingId, list);
+  }
+
+  const debtByBooking = new Map<number, number>();
+  const debtRowsWithoutBooking: typeof ledger = [];
   for (const row of ledger) {
     if (row.amount >= 0) continue;
-    const owed = Math.min(-row.amount, Math.max(0, -row.balanceAfter));
-    if (owed <= 0.004) continue;
-    const booking = row.bookingId ? bookingById.get(row.bookingId) : undefined;
-    if (!booking) {
-      debtFromOther += owed;
-      continue;
+    const owed = round2(Math.min(-row.amount, Math.max(0, -row.balanceAfter)));
+    if (owed <= 0) continue;
+    if (row.bookingId) {
+      debtByBooking.set(row.bookingId, round2((debtByBooking.get(row.bookingId) ?? 0) + owed));
+    } else {
+      debtRowsWithoutBooking.push(row);
     }
-    const seat = Math.max(0, Number(booking.seatCharge ?? 0) - Number(booking.discount ?? 0));
-    const fnb = Number(booking.ordersTotal ?? 0);
-    const base = seat + fnb;
-    if (base <= 0) {
-      debtFromOther += owed;
-      continue;
-    }
-    const ratio = Math.min(1, owed / base);
-    debtFromSessions += seat * ratio;
-    debtFromFnb += fnb * ratio;
   }
-  debtFromSessions = round2(debtFromSessions);
-  debtFromFnb = round2(debtFromFnb);
-  debtFromOther = round2(debtFromOther);
-  // Rounding can leave a piaster off; park the difference on "other".
-  const debtBreakdownGap = round2(debt - (debtFromSessions + debtFromFnb + debtFromOther));
-  if (Math.abs(debtBreakdownGap) >= 0.01) debtFromOther = round2(debtFromOther + debtBreakdownGap);
+
+  const debtLines: DebtLine[] = [];
+
+  for (const [bookingId, owed] of debtByBooking) {
+    const booking = bookingById.get(bookingId);
+    const items = itemsByBooking.get(bookingId) ?? [];
+    const seat = Math.max(0, round2(Number(booking?.seatCharge ?? 0) - Number(booking?.discount ?? 0)));
+
+    const lines: Array<{ key: string; label: string; qty: number | null; amount: number }> = [];
+    if (seat > 0) {
+      lines.push({
+        key: `b${bookingId}-seat`,
+        label: `${tx("جلسة")}${booking?.deskName ? ` · ${booking.deskName}` : ""}`,
+        qty: null,
+        amount: seat,
+      });
+    }
+    for (const item of items) {
+      const amount = round2(item.qty * item.unitPrice);
+      if (amount <= 0) continue;
+      lines.push({
+        key: `b${bookingId}-i${item.id}`,
+        label: item.name,
+        qty: item.qty,
+        amount,
+      });
+    }
+
+    const lineTotal = round2(lines.reduce((sum, line) => sum + line.amount, 0));
+    const unpaid = Math.min(owed, lineTotal > 0 ? lineTotal : owed);
+
+    if (lineTotal <= 0 || unpaid >= lineTotal) {
+      // Nothing was settled against this session: every line is unpaid.
+      if (lines.length === 0) {
+        debtLines.push({
+          key: `b${bookingId}`,
+          date: booking?.checkedInAt ?? null,
+          bookingId,
+          label: `${tx("جلسة")} #${bookingId}`,
+          qty: null,
+          amount: unpaid,
+          unpaid,
+        });
+      } else {
+        for (const line of lines) {
+          debtLines.push({
+            key: line.key,
+            date: booking?.checkedInAt ?? null,
+            bookingId,
+            label: line.label,
+            qty: line.qty,
+            amount: line.amount,
+            unpaid: line.amount,
+          });
+        }
+      }
+      continue;
+    }
+
+    // Part of the session was settled: spread it over the lines in
+    // proportion and give the last line the rounding remainder.
+    let allocated = 0;
+    lines.forEach((line, index) => {
+      const isLast = index === lines.length - 1;
+      const share = isLast
+        ? round2(unpaid - allocated)
+        : round2((line.amount * unpaid) / lineTotal);
+      allocated = round2(allocated + share);
+      debtLines.push({
+        key: line.key,
+        date: booking?.checkedInAt ?? null,
+        bookingId,
+        label: line.label,
+        qty: line.qty,
+        amount: line.amount,
+        unpaid: Math.max(0, Math.min(line.amount, share)),
+      });
+    });
+  }
+
+  for (const row of debtRowsWithoutBooking) {
+    const owed = round2(Math.min(-row.amount, Math.max(0, -row.balanceAfter)));
+    if (owed <= 0) continue;
+    debtLines.push({
+      key: `t${row.id}`,
+      date: row.createdAt,
+      bookingId: null,
+      label: prettyNote(row.note, f.en) || tx("باقات واشتراكات"),
+      qty: null,
+      amount: owed,
+      unpaid: owed,
+    });
+  }
+
+  debtLines.sort((a, b) => {
+    const at = a.date ? new Date(a.date).getTime() : 0;
+    const bt = b.date ? new Date(b.date).getTime() : 0;
+    return bt - at;
+  });
+
+  // Keep the itemised lines honest against the stored balance.
+  const debtLinesTotal = round2(debtLines.reduce((sum, line) => sum + line.unpaid, 0));
+  const debtBreakdownGap = round2(debt - debtLinesTotal);
+  if (Math.abs(debtBreakdownGap) >= 0.01 && debtLines.length > 0) {
+    debtLines[debtLines.length - 1].unpaid = round2(debtLines[debtLines.length - 1].unpaid + debtBreakdownGap);
+  }
+
+  const debtFromSessions = round2(
+    debtLines.filter((line) => line.qty === null).reduce((sum, line) => sum + line.unpaid, 0),
+  );
+  const debtFromFnb = round2(
+    debtLines.filter((line) => line.qty !== null).reduce((sum, line) => sum + line.unpaid, 0),
+  );
+  const debtFromOther = 0;
 
   const closedVisits = visits.filter((v) => v.status === "closed");
   const visitCount = visits.length;
@@ -335,6 +471,61 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
               { label: tx("الباقات"), value: f.money(packagesTotal), hint: `${subs.length + meetingPkgs.length} ${tx("باقة")}`, tone: "green" },
             ]}
           />
+
+          {debtLines.length > 0 && (
+            <Panel title={tx("المديونية بالتفصيل")} meta={tx("كل صنف عليه فلوس وكل جلسة، والمتحصل والمتبقي")} flush>
+              <div className="x-table-wrap">
+                <table className="v2-tbl">
+                  <thead>
+                    <tr>
+                      <th>{tx("التاريخ")}</th>
+                      <th>{tx("الصنف")}</th>
+                      <th className="num">{tx("الكمية")}</th>
+                      <th className="num">{tx("المبلغ")}</th>
+                      <th className="num">{tx("غير مدفوع")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {debtLines.map((line) => {
+                      const settled = round2(line.amount - line.unpaid);
+                      const status = line.unpaid <= 0 ? "paid" : settled > 0 ? "partial" : "unpaid";
+                      return (
+                        <tr key={line.key}>
+                          <td className="muted" style={{ whiteSpace: "nowrap" }}>{line.date ? f.date(line.date, tz) : "—"}</td>
+                          <td>
+                            {line.bookingId ? (
+                              <Link href={`/bookings/${line.bookingId}`} style={{ color: "inherit" }}>
+                                {line.label}
+                              </Link>
+                            ) : (
+                              line.label
+                            )}
+                            <div style={{ marginTop: 4 }}>
+                              <span className={`v2-tag ${status === "paid" ? "green" : status === "partial" ? "amber" : "red"}`}>
+                                {status === "paid" ? tx("مدفوع") : status === "partial" ? tx("مدفوع جزء منه") : tx("غير مدفوع")}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="num">{line.qty !== null ? f.number(line.qty) : "—"}</td>
+                          <td className="num">{f.money(line.amount)}</td>
+                          <td className="num" dir="ltr" style={{ color: line.unpaid > 0 ? "#b91c1c" : "#047857", fontWeight: 700 }}>
+                            {line.unpaid > 0 ? f.money(line.unpaid) : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    <tr>
+                      <td><b>{tx("الإجمالي")}</b></td>
+                      <td />
+                      <td />
+                      <td className="num"><b>{f.money(round2(debtLines.reduce((sum, line) => sum + line.amount, 0)))}</b></td>
+                      <td className="num" dir="ltr"><b>{f.money(debt)}</b></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
+          )}
 
           <Panel title={tx("كشف حساب العميل")} meta={tx("كل حركة على حساب العميل بالتفصيل")} flush>
             {ledger.length === 0 && Math.abs(openingBalance) < 0.01 ? <div className="v2-empty">{tx("مفيش حركات على الحساب.")}</div> : (

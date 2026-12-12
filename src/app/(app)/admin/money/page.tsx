@@ -1,0 +1,482 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { sql } from "drizzle-orm";
+
+import { db } from "@/db";
+import { getCurrentUser, isOwner } from "@/lib/auth";
+import { getExpectedDrawerCash } from "@/lib/drawer-cash";
+import { getLang } from "@/lib/i18n";
+import { makeFmt } from "@/lib/i18n-shared";
+import { activeTimeZone, loadTimezone } from "@/lib/timezone";
+import { PageBar, Panel, StatStrip } from "../../_components/ui";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * SHOP-WIDE MONEY HISTORY (owner only)
+ *
+ * Every money movement in the space on one day: sessions, direct café sales,
+ * packages, manual income, balance top-ups and adjustments, expenses and bank
+ * movements, with who took each one and in which shift. The owner uses it to
+ * go back to any date and see exactly what happened.
+ *
+ * Same gate as the owner page: login "Youssif" (OWNER_USERNAME) only, and it
+ * returns 404 for everybody else. Nothing is sent to the browser before the
+ * check.
+ */
+
+type Row = {
+  at: string;
+  source: string;
+  detail: string | null;
+  method: string | null;
+  amount: number;
+  staff: string | null;
+  shift_id: number | null;
+  booking_id: number | null;
+  credit_used: number;
+  on_account: number;
+  kind: "in" | "out" | "account";
+};
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function num(v: unknown): number {
+  const n = typeof v === "number" ? v : Number.parseFloat(String(v ?? "0"));
+  return Number.isFinite(n) ? n : 0;
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  session: "جلسة عميل",
+  fnb: "بيع كافيه",
+  package: "باقة",
+  manual: "إيراد يدوي",
+  expense: "مصروف",
+  deposit: "شحن رصيد",
+  refund: "استرجاع رصيد",
+  adjustment: "تعديل رصيد",
+  bank_deposit: "إيداع بنك",
+  bank_withdraw: "سحب بنك",
+};
+
+export default async function MoneyHistoryPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ day?: string }>;
+}) {
+  const user = await getCurrentUser();
+  await loadTimezone();
+  if (!user) redirect("/login");
+  // Owner-only, exactly like the admin page: anyone else gets a 404.
+  if (!isOwner(user)) notFound();
+
+  const f = makeFmt(await getLang());
+  const tx = f.t;
+  const tz = activeTimeZone();
+
+  const { day: dayParam } = await searchParams;
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(dayParam ?? "") ? (dayParam as string) : null;
+
+  // The selected day (default: today in the workspace timezone).
+  const todayRow = (
+    await db.execute(sql`select (now() at time zone ${tz})::date::text as d`)
+  ).rows?.[0] as { d: string } | undefined;
+  const selected = day ?? todayRow?.d ?? "";
+
+  const [movesRes, daysRes, shiftRes] = await Promise.all([
+    db.execute(sql`
+      select * from (
+        select
+          b.checked_out_at as at,
+          'session' as source,
+          c.name as detail,
+          b.payment_method::text as method,
+          b.total::numeric as amount,
+          u.full_name as staff,
+          b.shift_id,
+          b.id as booking_id,
+          coalesce((
+            select -sum(t.amount) from customer_balance_transactions t
+            where t.booking_id = b.id and t.type = 'payment'
+          ), 0) as credit_used,
+          coalesce((
+            select -sum(t.amount) from customer_balance_transactions t
+            where t.booking_id = b.id and t.type = 'on_account'
+          ), 0) as on_account
+        from bookings b
+          join customers c on c.id = b.customer_id
+          left join users u on u.id = b.user_id
+        where b.status = 'closed'
+          and b.checked_out_at is not null
+          and (b.checked_out_at at time zone ${tz})::date = ${selected}::date
+
+        union all
+
+        select s.created_at, 'fnb', coalesce(s.note, ''), s.payment_method::text, s.total,
+               u.full_name, s.shift_id, null, 0, 0
+        from fnb_sales s left join users u on u.id = s.user_id
+        where (s.created_at at time zone ${tz})::date = ${selected}::date
+
+        union all
+
+        select p.purchased_at, 'package', p.package_name_snapshot, p.payment_method::text,
+               p.price_snapshot, u.full_name, p.shift_id, null, 0, 0
+        from customer_subscriptions p left join users u on u.id = p.created_by_user_id
+        where p.status <> 'cancelled'
+          and (p.purchased_at at time zone ${tz})::date = ${selected}::date
+
+        union all
+
+        select p.purchased_at, 'package', p.package_name_snapshot, p.payment_method::text,
+               p.price_snapshot, u.full_name, p.shift_id, null, 0, 0
+        from customer_meeting_room_packages p left join users u on u.id = p.created_by_user_id
+        where p.status <> 'cancelled'
+          and (p.purchased_at at time zone ${tz})::date = ${selected}::date
+
+        union all
+
+        select m.created_at, 'manual',
+               coalesce(m.category, '') || coalesce(' · ' || m.note, ''),
+               m.payment_method::text, m.amount, u.full_name, m.shift_id, null, 0, 0
+        from manual_incomes m left join users u on u.id = m.user_id
+        where (m.created_at at time zone ${tz})::date = ${selected}::date
+
+        union all
+
+        select t.created_at, t.type::text,
+               coalesce(c.name, '') || coalesce(' · ' || t.note, ''),
+               t.payment_method::text, t.amount, u.full_name, t.shift_id, t.booking_id, 0, 0
+        from customer_balance_transactions t
+          left join customers c on c.id = t.customer_id
+          left join users u on u.id = t.user_id
+        where t.type not in ('payment', 'on_account')
+          and (t.created_at at time zone ${tz})::date = ${selected}::date
+
+        union all
+
+        select e.created_at, 'expense',
+               coalesce(e.category, '') || coalesce(' · ' || e.note, ''),
+               e.payment_method::text, e.amount, u.full_name, e.shift_id, null, 0, 0
+        from expenses e left join users u on u.id = e.user_id
+        where (e.created_at at time zone ${tz})::date = ${selected}::date
+
+        union all
+
+        select bt.created_at, 'bank_' || bt.type::text, coalesce(bt.note, ''),
+               null, bt.amount, u.full_name, bt.shift_id, null, 0, 0
+        from bank_transactions bt left join users u on u.id = bt.user_id
+        where (bt.created_at at time zone ${tz})::date = ${selected}::date
+      ) t
+      where at is not null
+      order by at desc
+      limit 500
+    `),
+
+    // Last 14 days at a glance, so he can jump to any recent date.
+    db.execute(sql`
+      select day, sum(sessions) as sessions, sum(other_in) as other_in, sum(expenses) as expenses
+      from (
+        select (b.checked_out_at at time zone ${tz})::date as day,
+               b.total::numeric - coalesce((
+                 select -sum(t.amount) from customer_balance_transactions t
+                 where t.booking_id = b.id and t.type = 'on_account'
+               ), 0) as sessions,
+               0::numeric as other_in, 0::numeric as expenses
+        from bookings b
+        where b.status = 'closed' and b.checked_out_at is not null
+          and (b.checked_out_at at time zone ${tz})::date >= (now() at time zone ${tz})::date - 13
+        union all
+        select (s.created_at at time zone ${tz})::date, 0, s.total, 0
+        from fnb_sales s
+        where (s.created_at at time zone ${tz})::date >= (now() at time zone ${tz})::date - 13
+        union all
+        select (m.created_at at time zone ${tz})::date, 0, m.amount, 0
+        from manual_incomes m
+        where (m.created_at at time zone ${tz})::date >= (now() at time zone ${tz})::date - 13
+        union all
+        select (p.purchased_at at time zone ${tz})::date, 0, p.price_snapshot, 0
+        from customer_subscriptions p
+        where p.status <> 'cancelled' and (p.purchased_at at time zone ${tz})::date >= (now() at time zone ${tz})::date - 13
+        union all
+        select (p.purchased_at at time zone ${tz})::date, 0, p.price_snapshot, 0
+        from customer_meeting_room_packages p
+        where p.status <> 'cancelled' and (p.purchased_at at time zone ${tz})::date >= (now() at time zone ${tz})::date - 13
+        union all
+        select (e.created_at at time zone ${tz})::date, 0, 0, e.amount
+        from expenses e
+        where (e.created_at at time zone ${tz})::date >= (now() at time zone ${tz})::date - 13
+      ) x
+      group by day
+      order by day desc
+    `),
+
+    db.execute(sql`
+      select s.id, s.opened_at, s.closed_at, s.opening_cash, s.closing_cash, u.full_name as staff
+      from shifts s left join users u on u.id = s.user_id
+      where (s.opened_at at time zone ${tz})::date = ${selected}::date
+         or (s.closed_at at time zone ${tz})::date = ${selected}::date
+      order by s.opened_at
+    `),
+  ]);
+
+  const rows: Row[] = ((movesRes.rows ?? []) as Array<Record<string, unknown>>).map((r) => {
+    const source = String(r.source);
+    const kind: Row["kind"] =
+      source === "expense" || source === "bank_deposit"
+        ? "out"
+        : source === "deposit" || source === "refund" || source === "adjustment"
+          ? "account"
+          : "in";
+    return {
+      at: new Date(String(r.at)).toISOString(),
+      source,
+      detail: (r.detail as string | null) ?? null,
+      method: (r.method as string | null) ?? null,
+      amount: num(r.amount),
+      staff: (r.staff as string | null) ?? null,
+      shift_id: r.shift_id == null ? null : Number(r.shift_id),
+      booking_id: r.booking_id == null ? null : Number(r.booking_id),
+      credit_used: num(r.credit_used),
+      on_account: num(r.on_account),
+      kind,
+    };
+  });
+
+  // ---- the day, split by where the money actually went -------------------
+  let revenue = 0;
+  let cash = 0;
+  let card = 0;
+  let fromBalance = 0;
+  let onAccount = 0;
+  let topUps = 0;
+  let expensesOut = 0;
+  let bankIn = 0;
+  let bankOut = 0;
+  let adjustments = 0;
+
+  for (const row of rows) {
+    const received = round2(row.amount - row.on_account);
+
+    if (row.source === "session") {
+      revenue += received;
+      fromBalance += row.credit_used;
+      onAccount += row.on_account;
+      const cashPart = round2(received - row.credit_used);
+      if (row.method === "cash") cash += cashPart;
+      else if (row.method === "visa" || row.method === "instapay") card += cashPart;
+      else fromBalance += cashPart;
+      continue;
+    }
+
+    if (row.source === "fnb" || row.source === "package" || row.source === "manual") {
+      revenue += row.amount;
+      if (row.method === "cash") cash += row.amount;
+      else if (row.method === "visa" || row.method === "instapay") card += row.amount;
+      else fromBalance += row.amount;
+      continue;
+    }
+
+    if (row.source === "expense") {
+      expensesOut += row.amount;
+      continue;
+    }
+    if (row.source === "bank_deposit") {
+      bankOut += row.amount;
+      continue;
+    }
+    if (row.source === "bank_withdraw") {
+      bankIn += row.amount;
+      continue;
+    }
+    if (row.source === "deposit") {
+      // Stored value, not revenue: kept out of the cash/card revenue buckets
+      // and added once in the drawer formula below.
+      topUps += row.amount;
+      continue;
+    }
+    if (row.source === "refund" || row.source === "adjustment") {
+      adjustments += row.amount;
+    }
+  }
+
+  const net = round2(revenue - expensesOut);
+
+  const dayRows = ((daysRes.rows ?? []) as Array<Record<string, unknown>>).map((r) => ({
+    day: String(r.day).slice(0, 10),
+    revenue: round2(num(r.sessions) + num(r.other_in)),
+    expenses: round2(num(r.expenses)),
+  }));
+
+  const shifts = (shiftRes.rows ?? []) as Array<Record<string, unknown>>;
+
+  // The physical drawer, from the same bank-free helper the shift page and the
+  // expenses page use. There is one drawer, so the day's position is the latest
+  // shift's: opening cash + cash takings + cash top-ups - cash expenses. Bank
+  // deposits and withdrawals are their own ledger and never enter this figure.
+  const latestShift = shifts.length > 0 ? shifts[shifts.length - 1] : null;
+  const drawerCash = latestShift
+    ? await getExpectedDrawerCash(
+        db,
+        Number(latestShift.id),
+        num(latestShift.opening_cash),
+      )
+    : round2(cash + topUps - expensesOut);
+  const drawerShift =
+    latestShift === null
+      ? null
+      : `#${Number(latestShift.id)} · ${String(latestShift.staff ?? "—")}`;
+
+  const shiftsByDay = new Map<number, string>();
+  for (const s of shifts) {
+    const id = Number(s.id);
+    shiftsByDay.set(id, `#${id} · ${s.staff ?? "—"}`);
+  }
+
+  const timeOf = (iso: string) => f.time(new Date(iso), tz);
+
+  return (
+    <div>
+      <PageBar
+        crumb={<Link href="/admin" style={{ color: "inherit", textDecoration: "none" }}>{f.en ? "←" : "→"} {tx("لوحة المالك")}</Link>}
+        title={tx("سجل حركات المكان")}
+        description={`${tx("كل حركة فلوس في المكان يوم")} ${f.date(new Date(`${selected}T12:00:00`), tz)}`}
+      />
+
+      <form method="get" style={{ display: "flex", gap: 8, alignItems: "end", marginBottom: 20, flexWrap: "wrap" }}>
+        <div>
+          <label className="label" htmlFor="day">{tx("اختار اليوم")}</label>
+          <input id="day" name="day" type="date" className="input" defaultValue={selected} />
+        </div>
+        <button type="submit" className="btn btn-primary">{tx("اعرض اليوم")}</button>
+        <Link href={`/admin/money?day=${todayRow?.d ?? selected}`} className="btn btn-ghost">{tx("النهارده")}</Link>
+      </form>
+
+      <StatStrip
+        items={[
+          { label: tx("إيراد اليوم"), value: f.money(revenue), hint: `${tx("بعد خصم")} ${f.money(onAccount)} ${tx("على الحساب")}`, tone: "green" },
+          { label: tx("كاش"), value: f.money(cash), hint: `${tx("مع")} ${f.money(topUps)} ${tx("شحن رصيد")}`, tone: "brand" },
+          { label: tx("فيزا وإنستاباي"), value: f.money(card), tone: "slate" },
+          { label: tx("من رصيد العملاء"), value: f.money(fromBalance), tone: "amber" },
+          { label: tx("على الحساب"), value: f.money(onAccount), hint: tx("مديونية جديدة"), tone: "red" },
+          { label: tx("صافي اليوم"), value: f.money(net), hint: `${tx("مصروفات")} ${f.money(expensesOut)}`, tone: "slate" },
+        ]}
+      />
+
+      <div className="v2-two" style={{ marginTop: 20 }}>
+        <Panel title={tx("حركات اليوم")} meta={`${rows.length} ${tx("حركة")}`} flush>
+          {rows.length === 0 ? (
+            <div className="v2-empty">{tx("مفيش حركات في اليوم ده.")}</div>
+          ) : (
+            <div className="x-table-wrap">
+              <table className="v2-tbl">
+                <thead>
+                  <tr>
+                    <th>{tx("الوقت")}</th>
+                    <th>{tx("الحركة")}</th>
+                    <th>{tx("البيان")}</th>
+                    <th>{tx("الطريقة")}</th>
+                    <th className="num">{tx("المبلغ")}</th>
+                    <th>{tx("الموظف")}</th>
+                    <th>{tx("الشيفت")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row, index) => (
+                    <tr key={`${row.source}-${row.at}-${index}`}>
+                      <td className="muted" style={{ whiteSpace: "nowrap" }}>{timeOf(row.at)}</td>
+                      <td>
+                        <span className={`v2-tag ${row.kind === "out" ? "red" : row.kind === "account" ? "amber" : "green"}`}>
+                          {tx(SOURCE_LABEL[row.source] ?? row.source)}
+                        </span>
+                      </td>
+                      <td className="muted">
+                        {row.booking_id ? (
+                          <Link href={`/bookings/${row.booking_id}`} style={{ color: "inherit" }}>
+                            {row.detail || `${tx("جلسة")} #${row.booking_id}`}
+                          </Link>
+                        ) : (
+                          row.detail || "—"
+                        )}
+                        {row.on_account > 0 ? (
+                          <div style={{ fontSize: 11, color: "#b45309" }}>
+                            {tx("منها")} {f.money(row.on_account)} {tx("على الحساب")}
+                          </div>
+                        ) : null}
+                        {row.credit_used > 0 ? (
+                          <div style={{ fontSize: 11, color: "#047857" }}>
+                            {tx("منها")} {f.money(row.credit_used)} {tx("من الرصيد")}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="muted">{row.method ? f.pay(row.method) : "—"}</td>
+                      <td className="num" dir="ltr" style={{ color: row.kind === "out" ? "#b91c1c" : "#111827", fontWeight: 700 }}>
+                        {row.kind === "out" ? "−" : row.kind === "account" ? "" : "+"}
+                        {f.number(row.amount)}
+                      </td>
+                      <td className="muted">{row.staff ?? "—"}</td>
+                      <td className="muted">{row.shift_id ? shiftsByDay.get(row.shift_id) ?? `#${row.shift_id}` : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 20, minWidth: 0 }}>
+          <Panel title={tx("ملخص اليوم")}>
+            <div className="v2-list">
+              <div className="v2-list-row"><div><b>{tx("إيراد الجلسات والكافيه والباقات")}</b></div><b>{f.money(revenue)}</b></div>
+              <div className="v2-list-row"><div><b>{tx("شحن أرصدة")}</b><small>{tx("فلوس دخلت كرصيد")}</small></div><b>{f.money(topUps)}</b></div>
+              <div className="v2-list-row"><div><b>{tx("مصروفات")}</b></div><b>{f.money(expensesOut)}</b></div>
+              <div className="v2-list-row"><div><b>{tx("إيداع بنك")}</b></div><b>{f.money(bankOut)}</b></div>
+              <div className="v2-list-row"><div><b>{tx("سحب بنك")}</b></div><b>{f.money(bankIn)}</b></div>
+              <div className="v2-list-row"><div><b>{tx("تعديلات واسترجاعات")}</b></div><b>{f.money(adjustments)}</b></div>
+              <div className="v2-list-row"><div><b>{tx("الكاش اللي المفروض في الدرج")}</b><small>{drawerShift ? `${tx("آخر شيفت")} ${drawerShift} · ${tx("كاش الافتتاح + كاش − مصروفات")}` : tx("كاش − مصروفات")}</small></div><b>{f.money(drawerCash)}</b></div>
+            </div>
+          </Panel>
+
+          <Panel title={tx("آخر 14 يوم")} meta={tx("دوس على أي يوم")} flush>
+            {dayRows.length === 0 ? <div className="v2-empty">{tx("مفيش بيانات.")}</div> : (
+              <div className="v2-list">
+                {dayRows.map((d) => (
+                  <Link
+                    key={d.day}
+                    href={`/admin/money?day=${d.day}`}
+                    className="v2-list-row"
+                    style={{ textDecoration: "none", color: "inherit", background: d.day === selected ? "rgba(0,0,0,0.04)" : undefined }}
+                  >
+                    <div>
+                      <b>{f.date(new Date(`${d.day}T12:00:00`), tz)}</b>
+                      <small>{tx("مصروفات")} {f.money(d.expenses)}</small>
+                    </div>
+                    <b>{f.money(d.revenue)}</b>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </Panel>
+
+          {shifts.length > 0 && (
+            <Panel title={tx("شيفتات اليوم")} flush>
+              <div className="v2-list">
+                {shifts.map((s) => (
+                  <div key={String(s.id)} className="v2-list-row">
+                    <div>
+                      <b>#{String(s.id)} · {String(s.staff ?? "—")}</b>
+                      <small>
+                        {tx("فتح")} {f.time(new Date(String(s.opened_at)), tz)}
+                        {s.closed_at ? ` · ${tx("قفل")} ${f.time(new Date(String(s.closed_at)), tz)}` : ` · ${tx("مفتوح")}`}
+                      </small>
+                    </div>
+                    <b>{f.money(num(s.closing_cash ?? s.opening_cash))}</b>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 
 import { db } from "@/db";
-import { auditLogs, customerBalanceTransactions, customers } from "@/db/schema";
+import { auditLogs, customerBalanceTransactions, customers, users } from "@/db/schema";
 import { canManage, getCurrentUser } from "@/lib/auth";
 import { getActiveShiftForUser } from "@/lib/shift";
 import { applyBalanceChange, BalanceError } from "@/lib/customer-balance";
@@ -39,13 +39,16 @@ export async function GET(
       amount: customerBalanceTransactions.amount,
       balanceAfter: customerBalanceTransactions.balanceAfter,
       paymentMethod: customerBalanceTransactions.paymentMethod,
+      bookingId: customerBalanceTransactions.bookingId,
       note: customerBalanceTransactions.note,
       createdAt: customerBalanceTransactions.createdAt,
+      staffName: users.fullName,
     })
     .from(customerBalanceTransactions)
+    .leftJoin(users, eq(users.id, customerBalanceTransactions.userId))
     .where(eq(customerBalanceTransactions.customerId, customerId))
-    .orderBy(desc(customerBalanceTransactions.createdAt))
-    .limit(30);
+    .orderBy(desc(customerBalanceTransactions.createdAt), desc(customerBalanceTransactions.id))
+    .limit(100);
 
   return NextResponse.json({
     customer: { id: customer.id, name: customer.name },

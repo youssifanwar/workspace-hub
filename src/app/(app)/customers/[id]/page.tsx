@@ -4,6 +4,7 @@ import { desc, eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
+  bookingItems,
   bookings,
   customerBalanceTransactions,
   customerSubscriptions,
@@ -11,6 +12,7 @@ import {
   customers,
   desks,
   meetingRoomReservations,
+  users,
 } from "@/db/schema";
 import { canManage, getCurrentUser } from "@/lib/auth";
 import { getSetting } from "@/lib/settings";
@@ -25,13 +27,15 @@ import { activeTimeZone, loadTimezone } from "@/lib/timezone";
 export const dynamic = "force-dynamic";
 
 const TX_LABEL: Record<string, string> = {
-  topup: "شحن رصيد",
   deposit: "شحن رصيد",
+  topup: "شحن رصيد",
+  payment: "دفع من الرصيد",
   spend: "خصم",
   charge: "خصم",
   refund: "استرجاع",
-  adjustment: "تعديل",
-  adjust: "تعديل",
+  adjustment: "تعديل يدوي",
+  adjust: "تعديل يدوي",
+  on_account: "على الحساب (مديونية)",
 };
 
 const RES_LABEL: Record<string, string> = {
@@ -50,6 +54,22 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: "ملغية",
 };
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Ledger notes are written in English by the money routes; show them in Arabic. */
+function prettyNote(note: string | null, en: boolean): string {
+  if (!note) return "";
+  let out = note;
+  out = out.replace(/Meeting room session #(\d+)/g, en ? "Meeting room session #$1" : "جلسة غرفة اجتماعات #$1");
+  out = out.replace(/Session #(\d+) \(part paid from balance\)/g, en ? "Session #$1 (part from balance)" : "جلسة #$1 (جزء من الرصيد)");
+  out = out.replace(/Session #(\d+) \(paid from balance\)/g, en ? "Session #$1 (paid from balance)" : "جلسة #$1 (مدفوعة من الرصيد)");
+  out = out.replace(/Session #(\d+) \(pay later\)/g, en ? "Session #$1 (pay later)" : "جلسة #$1 (على الحساب)");
+  out = out.replace(/Session #(\d+)/g, en ? "Session #$1" : "جلسة #$1");
+  out = out.replace(/Membership: (.+)$/g, en ? "Membership: $1" : "اشتراك شهري: $1");
+  out = out.replace(/Voided package/g, en ? "Voided package" : "باقة ملغية");
+  return out;
+}
+
 export default async function CustomerProfilePage({ params }: { params: Promise<{ id: string }> }) {
   const f = makeFmt(await getLang());
   const tx = f.t;
@@ -66,7 +86,26 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
 
   const tz = activeTimeZone();
 
-  const [visits, stats, txs, subs, meetingPkgs, reservations] = await Promise.all([
+  const [ledgerRows, visits, fnbItems, reservations, subs, meetingPkgs] = await Promise.all([
+    // Full balance ledger: every movement ever recorded for this customer.
+    db
+      .select({
+        id: customerBalanceTransactions.id,
+        type: customerBalanceTransactions.type,
+        amount: customerBalanceTransactions.amount,
+        balanceAfter: customerBalanceTransactions.balanceAfter,
+        paymentMethod: customerBalanceTransactions.paymentMethod,
+        bookingId: customerBalanceTransactions.bookingId,
+        note: customerBalanceTransactions.note,
+        createdAt: customerBalanceTransactions.createdAt,
+        staffName: users.fullName,
+      })
+      .from(customerBalanceTransactions)
+      .leftJoin(users, eq(users.id, customerBalanceTransactions.userId))
+      .where(eq(customerBalanceTransactions.customerId, customerId))
+      .orderBy(desc(customerBalanceTransactions.createdAt), desc(customerBalanceTransactions.id)),
+
+    // Every session this customer ever had.
     db
       .select({
         id: bookings.id,
@@ -75,71 +114,161 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
         checkedOutAt: bookings.checkedOutAt,
         seatCharge: bookings.seatCharge,
         ordersTotal: bookings.ordersTotal,
+        discount: bookings.discount,
         total: bookings.total,
+        paidAmount: bookings.paidAmount,
         paymentMethod: bookings.paymentMethod,
+        billingMode: bookings.billingMode,
+        billingNote: bookings.billingNote,
         deskName: desks.name,
       })
       .from(bookings)
       .leftJoin(desks, eq(desks.id, bookings.deskId))
       .where(eq(bookings.customerId, customerId))
-      .orderBy(desc(bookings.checkedInAt))
-      .limit(15),
+      .orderBy(desc(bookings.checkedInAt)),
+
+    // Everything the customer ordered from the café, grouped by item.
     db
       .select({
-        visits: sql<number>`count(*)::int`,
-        spent: sql<string>`coalesce(sum(${bookings.total}), 0)`,
-        last: sql<Date | null>`max(${bookings.checkedInAt})`,
+        name: bookingItems.nameSnapshot,
+        qty: sql<number>`coalesce(sum(${bookingItems.quantity}), 0)::int`,
+        amount: sql<string>`coalesce(sum(${bookingItems.quantity} * ${bookingItems.unitPrice}), 0)`,
       })
-      .from(bookings)
-      .where(eq(bookings.customerId, customerId)),
-    db
-      .select()
-      .from(customerBalanceTransactions)
-      .where(eq(customerBalanceTransactions.customerId, customerId))
-      .orderBy(desc(customerBalanceTransactions.createdAt))
-      .limit(10),
-    db
-      .select()
-      .from(customerSubscriptions)
-      .where(eq(customerSubscriptions.customerId, customerId))
-      .orderBy(desc(customerSubscriptions.purchasedAt))
-      .limit(6),
-    db
-      .select()
-      .from(customerMeetingRoomPackages)
-      .where(eq(customerMeetingRoomPackages.customerId, customerId))
-      .orderBy(desc(customerMeetingRoomPackages.purchasedAt))
-      .limit(6),
+      .from(bookingItems)
+      .innerJoin(bookings, eq(bookings.id, bookingItems.bookingId))
+      .where(eq(bookings.customerId, customerId))
+      .groupBy(bookingItems.nameSnapshot)
+      .orderBy(desc(sql`coalesce(sum(${bookingItems.quantity} * ${bookingItems.unitPrice}), 0)`)),
+
     db
       .select({
         id: meetingRoomReservations.id,
         startAt: meetingRoomReservations.startAt,
+        endAt: meetingRoomReservations.endAt,
         total: meetingRoomReservations.totalAmount,
         status: meetingRoomReservations.status,
+        attendeeCount: meetingRoomReservations.attendeeCount,
         roomName: desks.name,
       })
       .from(meetingRoomReservations)
       .innerJoin(desks, eq(desks.id, meetingRoomReservations.deskId))
       .where(eq(meetingRoomReservations.customerId, customerId))
-      .orderBy(desc(meetingRoomReservations.startAt))
-      .limit(5),
-  ]);
+      .orderBy(desc(meetingRoomReservations.startAt)),
 
-  const s = stats[0];
-  const visitCount = Number(s?.visits ?? 0);
-  const spent = Number(s?.spent ?? 0);
-  const last = s?.last ? new Date(s.last) : null;
+    db
+      .select()
+      .from(customerSubscriptions)
+      .where(eq(customerSubscriptions.customerId, customerId))
+      .orderBy(desc(customerSubscriptions.purchasedAt)),
+
+    db
+      .select()
+      .from(customerMeetingRoomPackages)
+      .where(eq(customerMeetingRoomPackages.customerId, customerId))
+      .orderBy(desc(customerMeetingRoomPackages.purchasedAt)),
+  ]);
 
   const currency = await getSetting("currency");
   const manage = canManage(user.role);
+
   const balance = Number(customer.balance);
+  const credit = balance > 0 ? balance : 0;
+  const debt = balance < 0 ? -balance : 0;
+
+  const ledger = ledgerRows.map((row) => ({
+    ...row,
+    amount: Number(row.amount),
+    balanceAfter: Number(row.balanceAfter),
+  }));
+
+  // Ledger total vs the stored balance: anything recorded before the ledger
+  // existed shows up as an opening balance so the statement always adds up.
+  const ledgerSum = round2(ledger.reduce((sum, row) => sum + row.amount, 0));
+  const openingBalance = round2(balance - ledgerSum);
+
+  const totalToppedUp = round2(
+    ledger.filter((row) => row.amount > 0 && (row.type === "deposit" || row.type === "refund" || row.type === "topup")).reduce((sum, row) => sum + row.amount, 0),
+  );
+  const totalPaidFromBalance = round2(
+    ledger.filter((row) => row.amount < 0 && (row.type === "payment" || row.type === "spend" || row.type === "charge")).reduce((sum, row) => sum + -row.amount, 0),
+  );
+
+  // How much of each session was covered by the customer's balance, and how
+  // much of it was left on the account to pay later.
+  const creditByBooking = new Map<number, number>();
+  const debtByBooking = new Map<number, number>();
+  for (const row of ledger) {
+    if (!row.bookingId || row.amount >= 0) continue;
+    if (row.type === "on_account") {
+      debtByBooking.set(row.bookingId, round2((debtByBooking.get(row.bookingId) ?? 0) + -row.amount));
+      continue;
+    }
+    if (row.type !== "payment" && row.type !== "spend" && row.type !== "charge") continue;
+    creditByBooking.set(row.bookingId, round2((creditByBooking.get(row.bookingId) ?? 0) + -row.amount));
+  }
+
+  const bookingById = new Map(visits.map((v) => [v.id, v]));
+
+  // Debt broken down by where it came from: sessions, café items, other.
+  // Any movement that left the account below zero counts as debt, whether it
+  // was recorded as "pay later" today or as a plain payment in older data.
+  let debtFromSessions = 0;
+  let debtFromFnb = 0;
+  let debtFromOther = 0;
+  for (const row of ledger) {
+    if (row.amount >= 0) continue;
+    const owed = Math.min(-row.amount, Math.max(0, -row.balanceAfter));
+    if (owed <= 0.004) continue;
+    const booking = row.bookingId ? bookingById.get(row.bookingId) : undefined;
+    if (!booking) {
+      debtFromOther += owed;
+      continue;
+    }
+    const seat = Math.max(0, Number(booking.seatCharge ?? 0) - Number(booking.discount ?? 0));
+    const fnb = Number(booking.ordersTotal ?? 0);
+    const base = seat + fnb;
+    if (base <= 0) {
+      debtFromOther += owed;
+      continue;
+    }
+    const ratio = Math.min(1, owed / base);
+    debtFromSessions += seat * ratio;
+    debtFromFnb += fnb * ratio;
+  }
+  debtFromSessions = round2(debtFromSessions);
+  debtFromFnb = round2(debtFromFnb);
+  debtFromOther = round2(debtFromOther);
+  // Rounding can leave a piaster off; park the difference on "other".
+  const debtBreakdownGap = round2(debt - (debtFromSessions + debtFromFnb + debtFromOther));
+  if (Math.abs(debtBreakdownGap) >= 0.01) debtFromOther = round2(debtFromOther + debtBreakdownGap);
+
+  const closedVisits = visits.filter((v) => v.status === "closed");
+  const visitCount = visits.length;
+  const sessionsTotal = round2(closedVisits.reduce((sum, v) => sum + Number(v.seatCharge ?? 0), 0));
+  const fnbOrdersTotal = round2(closedVisits.reduce((sum, v) => sum + Number(v.ordersTotal ?? 0), 0));
+  const spentTotal = round2(closedVisits.reduce((sum, v) => sum + Number(v.total ?? 0), 0));
+  const paidInCashOrCard = round2(
+    closedVisits.reduce(
+      (sum, v) => sum + Math.max(0, Number(v.total ?? 0) - (creditByBooking.get(v.id) ?? 0) - (debtByBooking.get(v.id) ?? 0)),
+      0,
+    ),
+  );
+  const fnbItemCount = fnbItems.reduce((sum, item) => sum + Number(item.qty ?? 0), 0);
+  const fnbItemsTotal = round2(fnbItems.reduce((sum, item) => sum + Number(item.amount ?? 0), 0));
+  const meetingRoomTotal = round2(
+    reservations.filter((r) => r.status !== "cancelled").reduce((sum, r) => sum + Number(r.total ?? 0), 0),
+  );
+  const packagesTotal = round2(
+    subs.filter((s) => s.status !== "cancelled").reduce((sum, s) => sum + Number(s.priceSnapshot ?? 0), 0) +
+      meetingPkgs.filter((p) => p.status !== "cancelled").reduce((sum, p) => sum + Number(p.priceSnapshot ?? 0), 0),
+  );
 
   return (
     <div>
       <PageBar
         crumb={<Link href="/customers" style={{ color: "inherit", textDecoration: "none" }}>{f.en ? "←" : "→"} {tx("رجوع لقائمة العملاء")}</Link>}
         title={customer.name}
-        description={`${tx("عميل من")} ${f.date(customer.createdAt, tz)}${last ? ` · ${tx("آخر زيارة")} ${f.date(last, tz)}` : ""}`}
+        description={`${tx("عميل من")} ${f.date(customer.createdAt, tz)}${visits[0]?.checkedInAt ? ` · ${tx("آخر زيارة")} ${f.date(visits[0].checkedInAt, tz)}` : ""}`}
       />
 
       <div className="v2-split rev">
@@ -157,40 +286,110 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
             </div>
           </Panel>
 
-          <div className="v2-wallet" style={balance < 0 ? { background: "linear-gradient(135deg,#991b1b,#dc2626)" } : undefined}>
-            <span className="v2-wallet-label">{balance < 0 ? (f.en ? "Outstanding debt (owes us)" : "مديونية على العميل") : tx("الرصيد المدفوع مقدماً")}</span>
-            <span className="v2-wallet-value" style={balance < 0 ? { color: "#fecaca" } : undefined}>{f.money(Math.abs(balance))}</span>
+          <div className="v2-wallet" style={debt > 0 ? { background: "linear-gradient(135deg,#991b1b,#dc2626)" } : undefined}>
+            <span className="v2-wallet-label">
+              {debt > 0 ? (f.en ? "Outstanding debt (owes us)" : "مديونية على العميل") : credit > 0 ? (f.en ? "Credit with the space" : "رصيد ليه عند المكان") : (f.en ? "Account settled" : "الحساب مسدد")}
+            </span>
+            <span className="v2-wallet-value" style={debt > 0 ? { color: "#fecaca" } : undefined}>{f.money(debt > 0 ? debt : credit)}</span>
+            {debt > 0 && (debtFromSessions + debtFromFnb + debtFromOther) > 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 10, fontSize: 12, color: "#fee2e2" }}>
+                <span>{tx("جلسات")}: {f.money(debtFromSessions)}</span>
+                <span>{tx("مشروبات وأكل")}: {f.money(debtFromFnb)}</span>
+                {debtFromOther > 0 ? <span>{tx("باقات واشتراكات")}: {f.money(debtFromOther)}</span> : null}
+              </div>
+            ) : null}
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
               <CustomerBalanceButton customerId={customer.id} customerName={customer.name} balance={balance} currency={currency} canAdjust={manage} />
               <CustomerPackagesButton customerId={customer.id} customerName={customer.name} customerPhone={customer.phone} currency={currency} balance={balance} canVoid={manage} />
             </div>
           </div>
+
+          <Panel title={tx("ملخص الفلوس")}>
+            <div className="v2-list">
+              <div className="v2-list-row">
+                <div><b>{tx("إجمالي الشحن")}</b><small>{tx("الفلوس اللي دفعها مقدماً")}</small></div>
+                <b>{f.money(totalToppedUp)}</b>
+              </div>
+              <div className="v2-list-row">
+                <div><b>{tx("مدفوع من الرصيد")}</b><small>{tx("اتخصم من الشحن")}</small></div>
+                <b>{f.money(totalPaidFromBalance)}</b>
+              </div>
+              <div className="v2-list-row">
+                <div><b>{tx("مدفوع كاش/فيزا")}</b><small>{tx("بره الرصيد")}</small></div>
+                <b>{f.money(paidInCashOrCard)}</b>
+              </div>
+              <div className="v2-list-row">
+                <div><b>{tx("إجمالي اللي اتحسب عليه")}</b><small>{tx("جلسات + كافيه")}</small></div>
+                <b>{f.money(spentTotal)}</b>
+              </div>
+            </div>
+          </Panel>
         </aside>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 20, minWidth: 0 }}>
           <StatStrip
             items={[
-              { label: tx("إجمالي الزيارات"), value: `${visitCount} ${tx("زيارة")}`, tone: "brand" },
-              { label: tx("إجمالي الإنفاق"), value: f.money(spent), hint: visitCount > 0 ? (f.en ? `Average ${f.money(spent / visitCount)} per visit` : `متوسط ${f.money(spent / visitCount)} للزيارة`) : "—", tone: "green" },
+              { label: tx("الزيارات"), value: `${visitCount} ${tx("زيارة")}`, hint: `${f.money(sessionsTotal)} ${tx("جلسات")}`, tone: "brand" },
+              { label: tx("مشروبات وأكل"), value: f.money(fnbOrdersTotal), hint: `${fnbItemCount} ${tx("صنف")}`, tone: "amber" },
+              { label: tx("غرف الاجتماعات"), value: f.money(meetingRoomTotal), hint: `${reservations.length} ${tx("حجز")}`, tone: "slate" },
+              { label: tx("الباقات"), value: f.money(packagesTotal), hint: `${subs.length + meetingPkgs.length} ${tx("باقة")}`, tone: "green" },
             ]}
           />
 
-          <Panel title={tx("سجل الزيارات")} flush>
-            {visits.length === 0 ? <div className="v2-empty">{tx("لسه مفيش زيارات.")}</div> : (
+          <Panel title={tx("كشف حساب العميل")} meta={tx("كل حركة على حساب العميل بالتفصيل")} flush>
+            {ledger.length === 0 && Math.abs(openingBalance) < 0.01 ? <div className="v2-empty">{tx("مفيش حركات على الحساب.")}</div> : (
               <div className="x-table-wrap">
                 <table className="v2-tbl">
-                  <thead><tr><th>{tx("التاريخ")}</th><th>{tx("المكان")}</th><th>{tx("المدة")}</th><th>{tx("الكافيه")}</th><th>{tx("الدفع")}</th><th className="num">{tx("الإجمالي")}</th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>{tx("التاريخ")}</th>
+                      <th>{tx("العملية")}</th>
+                      <th>{tx("التفاصيل")}</th>
+                      <th>{tx("الطريقة")}</th>
+                      <th className="num">{tx("المبلغ")}</th>
+                      <th className="num">{tx("الرصيد بعدها")}</th>
+                      <th>{tx("الموظف")}</th>
+                    </tr>
+                  </thead>
                   <tbody>
-                    {visits.map((v) => (
-                      <tr key={v.id}>
-                        <td className="muted">{v.checkedInAt ? f.date(v.checkedInAt, tz) : "—"}</td>
-                        <td>{v.deskName ?? tx("مساحة مفتوحة")}</td>
-                        <td>{v.checkedInAt ? f.duration(v.checkedInAt, v.checkedOutAt) : "—"}</td>
-                        <td className="muted">{f.money(Number(v.ordersTotal ?? 0))}</td>
-                        <td className="muted">{v.status === "active" ? "—" : f.pay(v.paymentMethod)}</td>
-                        <td className="num">{v.status === "active" ? <span className="v2-tag green">{tx("نشطة")}</span> : f.money(Number(v.total ?? 0))}</td>
+                    {ledger.map((row) => {
+                      const isIn = row.amount >= 0;
+                      const booking = row.bookingId ? bookingById.get(row.bookingId) : undefined;
+                      return (
+                        <tr key={row.id}>
+                          <td className="muted">{f.dateTime(row.createdAt, tz)}</td>
+                          <td>
+                            <span className={`v2-tag ${row.type === "on_account" ? "amber" : isIn ? "green" : "slate"}`}>{tx(TX_LABEL[row.type] ?? row.type)}</span>
+                          </td>
+                          <td className="muted">
+                            {row.bookingId ? (
+                              <Link href={`/bookings/${row.bookingId}`} style={{ color: "inherit" }}>
+                                {tx("جلسة")} #{row.bookingId}
+                                {booking?.deskName ? ` · ${booking.deskName}` : ""}
+                              </Link>
+                            ) : null}
+                            {row.note ? <div style={{ fontSize: 11, opacity: 0.8 }}>{prettyNote(row.note, f.en)}</div> : null}
+                          </td>
+                          <td className="muted">{row.paymentMethod ? f.pay(row.paymentMethod) : "—"}</td>
+                          <td className="num" dir="ltr" style={{ color: isIn ? "#047857" : "#b91c1c" }}>
+                            {isIn ? "+" : "−"}{f.number(Math.abs(row.amount))}
+                          </td>
+                          <td className="num" dir="ltr">{f.number(row.balanceAfter)}</td>
+                          <td className="muted">{row.staffName ?? "—"}</td>
+                        </tr>
+                      );
+                    })}
+                    {Math.abs(openingBalance) >= 0.01 ? (
+                      <tr>
+                        <td className="muted">—</td>
+                        <td><span className="v2-tag slate">{tx("رصيد افتتاحي")}</span></td>
+                        <td className="muted">{tx("قبل ما الحركات تتسجل في الكشف")}</td>
+                        <td className="muted">—</td>
+                        <td className="num" dir="ltr">{openingBalance >= 0 ? "+" : "−"}{f.number(Math.abs(openingBalance))}</td>
+                        <td className="num" dir="ltr">{f.number(openingBalance)}</td>
+                        <td className="muted">—</td>
                       </tr>
-                    ))}
+                    ) : null}
                   </tbody>
                 </table>
               </div>
@@ -198,21 +397,23 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
           </Panel>
 
           <div className="v2-two">
-            <Panel title={tx("حركات الرصيد")} flush>
-              {txs.length === 0 ? <div className="v2-empty">{tx("مفيش حركات.")}</div> : (
+            <Panel title={tx("المشروبات والأكل اللي طلبه")} flush>
+              {fnbItems.length === 0 ? <div className="v2-empty">{tx("لسه مطلبش حاجة من الكافيه.")}</div> : (
                 <table className="v2-tbl">
-                  <thead><tr><th>{tx("التاريخ")}</th><th>{tx("العملية")}</th><th className="num">{tx("المبلغ")}</th></tr></thead>
+                  <thead><tr><th>{tx("الصنف")}</th><th className="num">{tx("الكمية")}</th><th className="num">{tx("الإجمالي")}</th></tr></thead>
                   <tbody>
-                    {txs.map((t) => {
-                      const amt = Number(t.amount);
-                      return (
-                        <tr key={t.id}>
-                          <td className="muted">{f.date(t.createdAt, tz)}</td>
-                          <td>{tx(TX_LABEL[t.type] ?? t.type)}{t.paymentMethod ? ` · ${f.pay(t.paymentMethod)}` : ""}</td>
-                          <td className="num" dir="ltr" style={{ color: amt >= 0 ? "#047857" : "#b91c1c" }}>{amt >= 0 ? "+" : "−"}{f.number(Math.abs(amt))}</td>
-                        </tr>
-                      );
-                    })}
+                    {fnbItems.map((item) => (
+                      <tr key={item.name}>
+                        <td>{item.name}</td>
+                        <td className="num">{f.number(Number(item.qty ?? 0))}</td>
+                        <td className="num">{f.money(Number(item.amount ?? 0))}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td><b>{tx("الإجمالي")}</b></td>
+                      <td className="num"><b>{f.number(fnbItemCount)}</b></td>
+                      <td className="num"><b>{f.money(fnbItemsTotal)}</b></td>
+                    </tr>
                   </tbody>
                 </table>
               )}
@@ -238,19 +439,64 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
             </Panel>
           </div>
 
-          {reservations.length > 0 && (
-            <Panel title={tx("حجوزات غرف الاجتماعات")} flush>
+          <Panel title={tx("سجل الزيارات والدفع")} flush>
+            {visits.length === 0 ? <div className="v2-empty">{tx("لسه مفيش زيارات.")}</div> : (
+              <div className="x-table-wrap">
+                <table className="v2-tbl">
+                  <thead>
+                    <tr>
+                      <th>{tx("التاريخ")}</th>
+                      <th>{tx("المكان")}</th>
+                      <th>{tx("المدة")}</th>
+                      <th className="num">{tx("جلسة")}</th>
+                      <th className="num">{tx("كافيه")}</th>
+                      <th className="num">{tx("خصم")}</th>
+                      <th className="num">{tx("من الرصيد")}</th>
+                      <th>{tx("الدفع")}</th>
+                      <th className="num">{tx("الإجمالي")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visits.map((v) => {
+                      const fromBalance = creditByBooking.get(v.id) ?? 0;
+                      return (
+                        <tr key={v.id}>
+                          <td className="muted">{v.checkedInAt ? f.date(v.checkedInAt, tz) : "—"}</td>
+                          <td>{v.deskName ?? tx("مساحة مفتوحة")}</td>
+                          <td>{v.checkedInAt ? f.duration(v.checkedInAt, v.checkedOutAt) : "—"}</td>
+                          <td className="num">{f.money(Number(v.seatCharge ?? 0))}</td>
+                          <td className="num">{f.money(Number(v.ordersTotal ?? 0))}</td>
+                          <td className="num">{Number(v.discount ?? 0) > 0 ? f.money(Number(v.discount)) : "—"}</td>
+                          <td className="num">
+                            {fromBalance > 0 ? f.money(fromBalance) : "—"}
+                            {(debtByBooking.get(v.id) ?? 0) > 0 ? (
+                              <div style={{ fontSize: 11, color: "#b45309" }}>{tx("على الحساب")}: {f.money(debtByBooking.get(v.id) ?? 0)}</div>
+                            ) : null}
+                          </td>
+                          <td className="muted">{v.status === "active" ? tx("نشطة") : f.pay(v.paymentMethod)}</td>
+                          <td className="num">{v.status === "active" ? <span className="v2-tag green">{tx("نشطة")}</span> : f.money(Number(v.total ?? 0))}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+
+          <Panel title={tx("حجوزات غرف الاجتماعات")} flush>
+            {reservations.length === 0 ? <div className="v2-empty">{tx("مفيش حجوزات غرف.")}</div> : (
               <div className="v2-list">
                 {reservations.map((r) => (
                   <div key={r.id} className="v2-list-row">
-                    <div><b>{r.roomName}</b><small>{f.dateTime(r.startAt, tz)}</small></div>
+                    <div><b>{r.roomName}</b><small>{f.dateTime(r.startAt, tz)} · {Number(r.attendeeCount ?? 0)} {tx("أفراد")}</small></div>
                     <b>{f.money(Number(r.total))}</b>
                     <span className={`v2-tag ${r.status === "confirmed" || r.status === "active" ? "green" : "slate"}`}>{tx(RES_LABEL[r.status] ?? r.status)}</span>
                   </div>
                 ))}
               </div>
-            </Panel>
-          )}
+            )}
+          </Panel>
         </div>
       </div>
     </div>

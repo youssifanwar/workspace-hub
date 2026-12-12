@@ -1165,14 +1165,55 @@ function CheckoutModal({
 }) {
   const f = useFmt();
   const tx = f.t;
+
+  const round2 = (
+    value: number,
+  ) =>
+    Math.round(
+      value * 100,
+    ) / 100;
+
+  // The customer's prepaid balance can cover part (or all) of this
+  // session; whatever is left is paid with a method or put on the account.
+  const availableCredit = Math.max(
+    0,
+    round2(customerBalance),
+  );
+
   const [
     method,
     setMethod,
   ] = useState<
-    "cash" | "visa" | "instapay" | "balance"
+    "cash" | "visa" | "instapay"
   >("cash");
-  // "Pay later": the total goes on the customer's account (balance may go negative).
-  const [onAccount, setOnAccount] = useState(false);
+
+  // One click applies whatever credit the customer has.
+  const [
+    useCredit,
+    setUseCredit,
+  ] = useState(false);
+
+  // "Pay later": whatever is left goes on the customer's account.
+  const [onAccount, setOnAccount] =
+    useState(false);
+
+  const creditApplied =
+    useCredit
+      ? round2(
+          Math.min(
+            availableCredit,
+            total,
+          ),
+        )
+      : 0;
+
+  const remaining = round2(
+    total - creditApplied,
+  );
+
+  const coveredByCredit =
+    creditApplied > 0 &&
+    remaining <= 0;
 
   const [paid, setPaid] =
     useState(
@@ -1195,13 +1236,45 @@ function CheckoutModal({
     ) || 0;
 
   const change =
-    method === "cash"
+    method === "cash" &&
+    !onAccount
       ? Math.max(
           0,
           paidNum -
-            total,
+            remaining,
         )
       : 0;
+
+  function toggleCredit() {
+    if (loading) {
+      return;
+    }
+
+    const next = !useCredit;
+
+    setUseCredit(next);
+
+    setError(null);
+
+    const nextRemaining =
+      round2(
+        total -
+          (next
+            ? Math.min(
+                availableCredit,
+                total,
+              )
+            : 0),
+      );
+
+    setPaid(
+      nextRemaining.toFixed(2),
+    );
+
+    if (nextRemaining <= 0) {
+      setOnAccount(false);
+    }
+  }
 
   async function confirm() {
     if (loading) {
@@ -1217,6 +1290,22 @@ function CheckoutModal({
     ) {
       setError(
         f.en ? `Not enough package hours. Remaining ${packageRemaining.toFixed(2)}h, required ${packageHoursUsed}h.` : `ساعات الباقة مش كفاية. المتبقي ${packageRemaining.toFixed(2)} س، المطلوب ${packageHoursUsed} س.`,
+      );
+
+      return;
+    }
+
+    if (
+      !coveredByCredit &&
+      !onAccount &&
+      method === "cash" &&
+      paidNum + 0.005 <
+        remaining
+    ) {
+      setError(
+        f.en
+          ? `Short by ${(remaining - paidNum).toFixed(2)} ${currency}.`
+          : `ناقص ${(remaining - paidNum).toFixed(2)} ${currency}.`,
       );
 
       return;
@@ -1240,16 +1329,28 @@ function CheckoutModal({
             },
 
             body: JSON.stringify({
+              // "balance" = the balance settles it (or what is left of it,
+              // with "pay later" putting the rest on the account).
               paymentMethod:
-                method,
+                coveredByCredit ||
+                onAccount
+                  ? "balance"
+                  : method,
 
               paidAmount:
-                paidNum,
+                coveredByCredit
+                  ? total
+                  : method === "cash"
+                    ? paidNum
+                    : remaining,
 
               discount,
 
               onAccount:
-                method === "balance" && onAccount,
+                !coveredByCredit &&
+                onAccount,
+
+              creditApplied,
             }),
           },
         );
@@ -1285,6 +1386,42 @@ function CheckoutModal({
       setLoading(false);
     }
   }
+
+  const methodTile = (
+    value:
+      | "cash"
+      | "visa"
+      | "instapay",
+    icon: string,
+    label: string,
+  ) => (
+    <button
+      key={value}
+      type="button"
+      onClick={() => {
+        setMethod(value);
+        setError(null);
+      }}
+      disabled={
+        loading ||
+        coveredByCredit
+      }
+      className={`p-3 rounded-xl border font-semibold text-sm capitalize ${
+        method ===
+          value &&
+        !coveredByCredit &&
+        !onAccount
+          ? "border-indigo-500 bg-indigo-50 text-indigo-700"
+          : "border-slate-200 hover:border-slate-300"
+      } disabled:opacity-50`}
+    >
+      <div className="text-xl">
+        {icon}
+      </div>
+
+      {label}
+    </button>
+  );
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm grid place-items-center p-4">
@@ -1346,68 +1483,63 @@ function CheckoutModal({
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-4">
-          {(
-            [
-              "cash",
-              "visa",
-              "instapay",
-              "balance",
-            ] as const
-          ).map(
-            (paymentMethod) => (
-              <button
-                key={
-                  paymentMethod
-                }
-                onClick={() => {
-                  setMethod(
-                    paymentMethod,
-                  );
-                  setOnAccount(false);
-                }}
-                disabled={
-                  loading
-                }
-                className={`p-3 rounded-xl border font-semibold text-sm capitalize ${
-                  method ===
-                    paymentMethod && !onAccount
-                    ? "border-indigo-500 bg-indigo-50 text-indigo-700"
-                    : "border-slate-200 hover:border-slate-300"
-                } disabled:opacity-50`}
-              >
-                <div className="text-xl">
-                  {paymentMethod ===
-                  "cash"
-                    ? "💵"
-                    : paymentMethod ===
-                        "visa"
-                    ? "💳"
-                    : paymentMethod ===
-                        "balance"
-                    ? "👛"
-                    : "📱"}
-                </div>
-
-                {paymentMethod ===
-                "instapay"
-                  ? f.pay("instapay")
-                  : paymentMethod ===
-                      "balance"
-                  ? `${tx("Balance")} · ${f.money(customerBalance)}`
-                  : f.pay(paymentMethod)}
-              </button>
-            ),
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-3">
+          {methodTile(
+            "cash",
+            "💵",
+            f.pay("cash"),
           )}
+
+          {methodTile(
+            "visa",
+            "💳",
+            f.pay("visa"),
+          )}
+
+          {methodTile(
+            "instapay",
+            "📱",
+            f.pay("instapay"),
+          )}
+
+          <button
+            type="button"
+            onClick={toggleCredit}
+            disabled={
+              loading ||
+              availableCredit <= 0
+            }
+            className={`p-3 rounded-xl border font-semibold text-sm ${
+              useCredit
+                ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                : "border-slate-200 hover:border-slate-300"
+            } disabled:opacity-50`}
+          >
+            <div className="text-xl">
+              👛
+            </div>
+
+            {useCredit
+              ? f.en
+                ? "Credit applied ✓"
+                : "الرصيد مطبق ✓"
+              : `${tx("Balance")} · ${f.money(availableCredit)}`}
+          </button>
+
           <button
             type="button"
             onClick={() => {
-              setMethod("balance");
-              setOnAccount(true);
+              setOnAccount(
+                !onAccount,
+              );
+              setError(null);
             }}
-            disabled={loading}
+            disabled={
+              loading ||
+              coveredByCredit
+            }
             className={`p-3 rounded-xl border font-semibold text-sm ${
-              method === "balance" && onAccount
+              onAccount
                 ? "border-amber-500 bg-amber-50 text-amber-800"
                 : "border-slate-200 hover:border-slate-300"
             } disabled:opacity-50`}
@@ -1417,6 +1549,26 @@ function CheckoutModal({
           </button>
         </div>
 
+        {availableCredit > 0 && !useCredit && (
+          <div className="v2-alert mb-3" style={{ background: "#ecfdf5", color: "#065f46" }}>
+            {f.en
+              ? `${f.money(availableCredit)} credit available. Tap "Balance" to use it.`
+              : `عنده ${f.money(availableCredit)} رصيد. دوس "الرصيد" عشان تخصمه.`}
+          </div>
+        )}
+
+        {useCredit && (
+          <div className="v2-alert mb-3" style={{ background: "#ecfdf5", color: "#065f46" }}>
+            {coveredByCredit
+              ? f.en
+                ? `The whole ${f.money(total)} comes from the customer's balance.`
+                : `الحساب كله ${f.money(total)} هيتخصم من رصيد العميل.`
+              : f.en
+                ? `${f.money(creditApplied)} from the balance, ${f.money(remaining)} still to pay.`
+                : `${f.money(creditApplied)} من الرصيد، والباقي ${f.money(remaining)} يتدفع.`}
+          </div>
+        )}
+
         {customerBalance < 0 && (
           <div className="v2-alert amber mb-3">
             {f.en
@@ -1424,54 +1576,61 @@ function CheckoutModal({
               : `العميل ده عليه ${f.money(Math.abs(customerBalance))} من قبل.`}
           </div>
         )}
-        {method === "balance" && onAccount && (
+
+        {onAccount && !coveredByCredit && (
           <div className="v2-alert amber mb-3">
             {f.en
-              ? `${f.money(total)} will be added to what this customer owes. He can pay it later by topping up his balance.`
-              : `${f.money(total)} هتتسجل على العميل كمديونية. يقدر يدفعها بعدين بشحن رصيده.`}
+              ? `${f.money(remaining)} will be added to what this customer owes.`
+              : `${f.money(remaining)} هتتسجل على العميل كمديونية.`}
           </div>
         )}
 
         <div className="space-y-3">
-          <div>
-            <label className="label">
-              {tx("Paid amount")}
-            </label>
+          {method === "cash" &&
+            !coveredByCredit &&
+            !onAccount && (
+            <div>
+              <label className="label">
+                {tx("Paid amount")}
+              </label>
 
-            <input
-              type="number"
-              className="input text-2xl font-bold text-center"
-              value={paid}
-              step="0.01"
-              min="0"
-              disabled={
-                loading
-              }
-              onChange={(event) =>
-                setPaid(
-                  event.target
-                    .value,
-                )
-              }
-            />
-          </div>
+              <input
+                type="number"
+                className="input text-2xl font-bold text-center"
+                value={paid}
+                step="0.01"
+                min="0"
+                disabled={
+                  loading
+                }
+                onChange={(event) =>
+                  setPaid(
+                    event.target
+                      .value,
+                  )
+                }
+              />
+            </div>
+          )}
 
           {method ===
-            "cash" && (
+            "cash" &&
+            !coveredByCredit &&
+            !onAccount && (
             <div
               className={`p-3 rounded-xl text-sm font-semibold ${
                 change > 0
                   ? "bg-emerald-50 text-emerald-800"
                   : paidNum >=
-                    total
+                    remaining
                   ? "bg-slate-50 text-slate-600"
                   : "bg-red-50 text-red-800"
               }`}
             >
               {paidNum <
-              total
+              remaining
                 ? `${f.en ? tx("Short by") : "ناقص"} ${(
-                    total -
+                    remaining -
                     paidNum
                   ).toFixed(
                     2,
@@ -1496,8 +1655,10 @@ function CheckoutModal({
               loading ||
               (method ===
                 "cash" &&
+                !coveredByCredit &&
+                !onAccount &&
                 paidNum <
-                  total)
+                  remaining)
             }
             className="btn btn-success w-full py-3"
           >
@@ -1512,6 +1673,7 @@ function CheckoutModal({
     </div>
   );
 }
+
 
 function Row({
   label,

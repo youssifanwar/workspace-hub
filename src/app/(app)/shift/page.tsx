@@ -244,9 +244,18 @@ export default async function ShiftPage() {
     db.execute(sql`
       SELECT method, COALESCE(SUM(amount), 0) AS total
       FROM (
-        SELECT payment_method AS method, total AS amount
-        FROM bookings
-        WHERE shift_id = ${active.id} AND status = 'closed'
+        SELECT b.payment_method AS method,
+               CASE
+                 WHEN b.payment_method = 'cash'
+                 THEN b.total - COALESCE((
+                   SELECT -SUM(t.amount)
+                   FROM customer_balance_transactions t
+                   WHERE t.booking_id = b.id AND t.type = 'payment'
+                 ), 0)
+                 ELSE b.total
+               END AS amount
+        FROM bookings b
+        WHERE b.shift_id = ${active.id} AND b.status = 'closed'
         UNION ALL
         SELECT payment_method AS method, total AS amount
         FROM fnb_sales

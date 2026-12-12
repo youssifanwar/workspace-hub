@@ -6,6 +6,7 @@ import {
   bookings,
   bookingItems,
   customerSubscriptions,
+  customers,
   subscriptionUsageLedger,
 } from "@/db/schema";
 
@@ -77,6 +78,10 @@ function calculateSessionPrice(
         ? ("day" as const)
         : ("hour" as const),
   };
+}
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function isFiniteNonNegativeNumber(
@@ -183,8 +188,16 @@ export async function POST(
 
       discount?: number;
 
-      /** Pay later: put the total on the customer's account (balance may go negative). */
+      /** Pay later: put what is left on the customer's account (balance may go negative). */
       onAccount?: boolean;
+
+      /**
+       * How much of this session to take from the customer's prepaid
+       * balance. The rest is paid with `paymentMethod`, or put on the
+       * account with `onAccount`. Omitted or 0 = pay everything with the
+       * chosen method, exactly as before.
+       */
+      creditApplied?: number;
     };
 
     try {
@@ -267,6 +280,28 @@ export async function POST(
         {
           error:
             "Invalid discount",
+        },
+        {
+          status: 400,
+        },
+      );
+    }
+
+    const requestedCredit =
+      body.creditApplied === undefined ||
+      body.creditApplied === null
+        ? 0
+        : Number(body.creditApplied);
+
+    if (
+      !isFiniteNonNegativeNumber(
+        requestedCredit,
+      )
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Invalid credit amount",
         },
         {
           status: 400,
@@ -568,17 +603,101 @@ export async function POST(
             ) / 100;
 
           /*
-           * For non-cash payments we still keep the supplied paid amount
-           * for the invoice/history, but checkout must cover the total.
+           * CUSTOMER CREDIT (split payment)
+           *
+           * The customer's prepaid balance can cover part or all of this
+           * session. Whatever it does not cover is paid with the chosen
+           * method, or put on the account with "pay later". Each part is
+           * written to the balance ledger against this booking, so the
+           * customer's history shows both.
            */
+          const onAccount =
+            body.onAccount === true;
+
           const payFromBalance =
             paymentMethod ===
             "balance";
 
+          // Explicit split amount from the caller, or the whole total when
+          // the caller picked the plain "balance" method.
+          const creditRequested = roundMoney(
+            requestedCredit > 0
+              ? requestedCredit
+              : payFromBalance && !onAccount
+                ? total
+                : 0,
+          );
+
+          let creditApplied = 0;
+
+          if (creditRequested > 0) {
+            // Read the balance under the same row lock the ledger uses, so
+            // the split can never spend more than the customer really has.
+            const [customerRow] =
+              await tx
+                .select({
+                  balance:
+                    customers.balance,
+                })
+                .from(customers)
+                .where(
+                  eq(
+                    customers.id,
+                    booking.customerId,
+                  ),
+                )
+                .for("update")
+                .limit(1);
+
+            const availableCredit = Math.max(
+              0,
+              roundMoney(
+                Number(
+                  customerRow?.balance ??
+                    0,
+                ),
+              ),
+            );
+
+            creditApplied = roundMoney(
+              Math.min(
+                creditRequested,
+                total,
+                availableCredit,
+              ),
+            );
+
+            // Picking "balance" means "the balance pays for it": refuse
+            // rather than silently leave a remainder unpaid.
+            if (
+              payFromBalance &&
+              !onAccount &&
+              creditApplied <
+                total
+            ) {
+              throw new CheckoutError(
+                `Not enough balance. Available: ${availableCredit.toFixed(2)}, needed: ${total.toFixed(2)}.`,
+                409,
+                {
+                  total,
+                  availableCredit,
+                },
+              );
+            }
+          }
+
+          // What still has to come from the customer: cash, card, or later.
+          const remaining =
+            roundMoney(
+              total - creditApplied,
+            );
+
           if (
-            !payFromBalance &&
+            !onAccount &&
             Math.round(paid * 100) <
-              Math.round(total * 100)
+              Math.round(
+                remaining * 100,
+              )
           ) {
             throw new CheckoutError(
               "Insufficient payment",
@@ -586,6 +705,8 @@ export async function POST(
               {
                 total,
                 paid,
+                creditApplied,
+                remaining,
                 billableHours,
                 pricingType:
                   pricing.pricingType,
@@ -594,28 +715,17 @@ export async function POST(
           }
 
           /*
-           * Paying from the customer's prepaid balance: the full total is
-           * debited atomically in this same transaction (it fails with
-           * "Not enough balance" and rolls the whole checkout back if the
-           * customer can't cover it).
+           * The balance side of the payment, written against this booking:
+           * the credit used first, then (with "pay later") whatever is left
+           * as debt on the account.
            */
-          // Card / InstaPay / balance always settle exactly the total; only
-          // cash can be over-tendered and give change.
-          const paidEffective =
-            paymentMethod !== "cash"
-              ? total
-              : paid;
-
-          if (
-            payFromBalance &&
-            total > 0
-          ) {
+          if (creditApplied > 0) {
             await applyBalanceChange(
               tx,
               {
                 customerId:
                   booking.customerId,
-                delta: -total,
+                delta: -creditApplied,
                 type: "payment",
                 shiftId:
                   activeShift.id,
@@ -623,19 +733,51 @@ export async function POST(
                   user.id,
                 bookingId:
                   booking.id,
-                note: body.onAccount === true ? `Session #${booking.id} (pay later)` : `Session #${booking.id}`,
-                allowDebt: body.onAccount === true,
+                note:
+                  remaining > 0
+                    ? `Session #${booking.id} (part paid from balance)`
+                    : `Session #${booking.id} (paid from balance)`,
               },
             );
           }
+
+          if (onAccount && remaining > 0) {
+            await applyBalanceChange(
+              tx,
+              {
+                customerId:
+                  booking.customerId,
+                delta: -remaining,
+                type: "on_account",
+                shiftId:
+                  activeShift.id,
+                userId:
+                  user.id,
+                bookingId:
+                  booking.id,
+                note: `Session #${booking.id} (pay later)`,
+                allowDebt: true,
+              },
+            );
+          }
+
+          // Card / InstaPay settle exactly what is left; only cash can be
+          // over-tendered and give change. A balance payment is settled by
+          // the ledger rows above, and the invoice still reads as paid in
+          // full so printed receipts never look short.
+          const paidEffective =
+            paymentMethod ===
+            "balance"
+              ? total
+              : remaining;
 
           const change =
             paymentMethod ===
             "cash"
               ? Math.max(
                   0,
-                  paidEffective -
-                    total,
+                  paid -
+                    remaining,
                 )
               : 0;
 

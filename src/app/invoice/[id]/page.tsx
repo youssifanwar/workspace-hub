@@ -6,6 +6,7 @@ import { db } from "@/db";
 import {
   bookings,
   bookingItems,
+  customerBalanceTransactions,
   customers,
   desks,
   users,
@@ -113,7 +114,7 @@ export default async function InvoicePage({
     notFound();
   }
 
-  const [row, items, settings] = await Promise.all([
+  const [row, items, balancePayments, settings] = await Promise.all([
     db
       .select({
         id: bookings.id,
@@ -164,6 +165,21 @@ export default async function InvoicePage({
       })
       .from(bookingItems)
       .where(eq(bookingItems.bookingId, bookingId)),
+
+    // How much of this session was taken from the customer's prepaid
+    // balance (split payment). Printed on the invoice so the money adds up.
+    db
+      .select({
+        amount: customerBalanceTransactions.amount,
+        type: customerBalanceTransactions.type,
+      })
+      .from(customerBalanceTransactions)
+      .where(
+        eq(
+          customerBalanceTransactions.bookingId,
+          bookingId,
+        ),
+      ),
 
     getAllSettings(),
   ]);
@@ -235,9 +251,36 @@ export default async function InvoicePage({
     booking.changeAmount,
   );
 
+  // Money that came out of the customer's balance rather than the drawer.
+  const creditUsed = Math.round(
+    balancePayments
+      .filter(
+        (row) =>
+          row.type === "payment" &&
+          Number(row.amount) < 0,
+      )
+      .reduce(
+        (sum, row) => sum + -Number(row.amount),
+        0,
+      ) * 100,
+  ) / 100;
+
+  // Money put on the customer's account to pay later: not settled yet.
+  const onAccountUsed = Math.round(
+    balancePayments
+      .filter((row) => row.type === "on_account")
+      .reduce((sum, row) => sum + Math.abs(Number(row.amount)), 0) * 100,
+  ) / 100;
 
   const paymentMethod =
     booking.paymentMethod?.trim() || "-";
+
+  // What the invoice shows as paid: a balance payment shows the part that
+  // the balance covered, never the part that is still owed.
+  const paidShown =
+    paymentMethod === "balance"
+      ? Math.max(0, Math.round((paidAmount - onAccountUsed) * 100) / 100)
+      : paidAmount;
 
   const customerName =
     booking.customerName?.trim() ||
@@ -489,8 +532,23 @@ export default async function InvoicePage({
 
             <Line
               label={tx("Paid")}
-              value={f.money(paidAmount)}
+              value={f.money(paidShown)}
             />
+
+            {creditUsed > 0 &&
+              paymentMethod !== "balance" && (
+              <Line
+                label={tx("From customer balance")}
+                value={f.money(creditUsed)}
+              />
+            )}
+
+            {onAccountUsed > 0 && (
+              <Line
+                label={tx("On account (unpaid)")}
+                value={f.money(onAccountUsed)}
+              />
+            )}
 
             {changeAmount > 0 && (
               <Line

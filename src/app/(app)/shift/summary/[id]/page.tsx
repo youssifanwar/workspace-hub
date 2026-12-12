@@ -432,14 +432,14 @@ export default async function ShiftSummary({
     .reduce((sum, expense) => sum + safeMoney(expense.amount), 0);
   const extraCash = await getShiftExtraCash(db, shiftId);
 
+  // The bank is the shop's account, not the drawer: bank deposits and
+  // withdrawals are shown on their own and never move the expected drawer cash.
   const expectedCash = Math.round(
     (
       openingCash +
       cashTotal +
       extraCash.balanceDeposits -
-      cashExpensesTotal -
-      bankDeposits +
-      bankWithdrawals
+      cashExpensesTotal
     ) * 100,
   ) / 100;
 
@@ -570,16 +570,6 @@ export default async function ShiftSummary({
           <Row
             label={tx("− Cash expenses")}
             value={f.money(cashExpensesTotal)}
-          />
-
-          <Row
-            label={tx("− Deposited")}
-            value={f.money(bankDeposits)}
-          />
-
-          <Row
-            label={tx("+ Withdrawn")}
-            value={f.money(bankWithdrawals)}
           />
 
           <div className="h-px bg-slate-100 my-3" />

@@ -5,8 +5,12 @@ import type { db } from "@/db";
 /**
  * Cash expected in the drawer right now for one shift. Same formula the
  * "My shift" page uses: opening cash + cash revenue (sessions, direct F&B,
- * packages, manual income) + cash balance top-ups - cash expenses - bank
- * deposits + bank withdrawals. Read-only; used only for warnings.
+ * packages, manual income) + cash balance top-ups - cash expenses.
+ * Read-only; used only for warnings.
+ *
+ * The bank is the shop's account, not the drawer. Bank deposits and
+ * withdrawals are their own ledger and never move this number, otherwise
+ * banking a shift's takings would show the drawer as short by that amount.
  *
  * A session paid partly from the customer's balance only puts the remainder
  * in the drawer, so the balance part is subtracted from cash sessions.
@@ -44,12 +48,6 @@ export async function getExpectedDrawerCash(
       ) - (
         SELECT COALESCE(SUM(amount), 0) FROM expenses
         WHERE shift_id = ${shiftId} AND payment_method = 'cash'
-      ) - (
-        SELECT COALESCE(SUM(amount), 0) FROM bank_transactions
-        WHERE shift_id = ${shiftId} AND type = 'deposit'
-      ) + (
-        SELECT COALESCE(SUM(amount), 0) FROM bank_transactions
-        WHERE shift_id = ${shiftId} AND type = 'withdraw'
       ) AS cash
   `);
   const row = (result as { rows?: Array<Record<string, unknown>> }).rows?.[0];

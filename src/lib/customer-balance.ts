@@ -21,7 +21,7 @@ export type BalanceChange = {
   customerId: number;
   /** Positive adds money to the account, negative spends it. */
   delta: number;
-  type: "deposit" | "payment" | "refund" | "adjustment";
+  type: "deposit" | "payment" | "refund" | "adjustment" | "on_account";
   paymentMethod?: "cash" | "visa" | "instapay" | null;
   shiftId?: number | null;
   userId?: number | null;

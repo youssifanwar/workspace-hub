@@ -396,7 +396,24 @@ export default async function ShiftSummary({
     return Math.round((bookingValue + fnbValue + otherValue) * 100) / 100;
   };
 
-  const cashTotal = methodAmount("cash");
+  // A session paid partly from the customer's balance only put the
+  // remainder in the drawer, so the balance part is not cash revenue.
+  const creditOnCashRows = (await db.execute(sql`
+    SELECT COALESCE(SUM(-t.amount), 0) AS credit
+    FROM customer_balance_transactions t
+    JOIN bookings b ON b.id = t.booking_id
+    WHERE t.type = 'payment'
+      AND b.shift_id = ${shiftId}
+      AND b.status = 'closed'
+      AND b.payment_method = 'cash'
+  `)) as { rows?: Array<Record<string, unknown>> };
+
+  const creditOnCash = safeMoney(
+    creditOnCashRows.rows?.[0]?.credit,
+  );
+
+  const cashTotal =
+    Math.round((methodAmount("cash") - creditOnCash) * 100) / 100;
   const visaTotal = methodAmount("visa");
   const instapayTotal = methodAmount("instapay");
   const balanceTotal = methodAmount("balance");

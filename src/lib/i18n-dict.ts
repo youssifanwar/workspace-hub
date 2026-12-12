@@ -284,6 +284,13 @@ export const EN_EXTRA: Record<string, string> = {
  "باقات واشتراكات": "Packages & memberships",
  "الحساب كله": "The whole amount",
  "على الحساب": "On account",
+
+ "المديونية بالتفصيل": "Debt, itemised",
+ "كل صنف عليه فلوس وكل جلسة، والمتحصل والمتبقي": "Every unpaid item and session, settled and outstanding",
+ "غير مدفوع": "Unpaid",
+ "مدفوع": "Paid",
+ "مدفوع جزء منه": "Partly paid",
+ "الحالة": "Status",
 };
 export const AR_EXTRA: Record<string, string> = {
  "Invalid location id": "رقم المكان غير صحيح.",

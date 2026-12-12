@@ -1,10 +1,10 @@
 import { PageBar, StatStrip, Panel } from "../_components/ui";
 import { desc, eq, sql } from "drizzle-orm";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import { db } from "@/db";
 import { bankTransactions, users } from "@/db/schema";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isOwner } from "@/lib/auth";
 import { formatMoney, getSetting } from "@/lib/settings";
 import { getActiveShiftForUser } from "@/lib/shift";
 
@@ -32,6 +32,12 @@ export default async function BankPage() {
 
   if (!user) {
     redirect("/login");
+  }
+
+  // The bank section is the owner's: anyone else gets a 404, not a hidden
+  // menu entry. Same rule as the owner admin page.
+  if (!isOwner(user)) {
+    notFound();
   }
 
   const shift = await getActiveShiftForUser(user.id);

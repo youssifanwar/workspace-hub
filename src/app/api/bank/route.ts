@@ -13,7 +13,7 @@ import {
 } from "@/db/schema";
 
 import {
-  getCurrentUser,
+  getCurrentUser, isOwner,
 } from "@/lib/auth";
 
 import {
@@ -165,6 +165,19 @@ export async function POST(
         },
         {
           status: 401,
+        },
+      );
+    }
+
+    // Bank deposits and withdrawals are the owner's business only.
+    if (!isOwner(user)) {
+      return NextResponse.json(
+        {
+          error:
+            "Not allowed.",
+        },
+        {
+          status: 403,
         },
       );
     }

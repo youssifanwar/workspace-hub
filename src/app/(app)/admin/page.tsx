@@ -174,10 +174,13 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
           <h1>{tx("لوحة المالك")}</h1>
           <p>{tx("كل الجلسات والفلوس الداخلة والخارجة، ومين فتح كل شيفت وتسليم الشيفتات.")}</p>
         </div>
-        <div className="x-tabs" role="tablist" aria-label={tx("الفترة")}>
-          {Object.entries(RANGES).map(([k, v]) => (
-            <Link key={k} href={`/admin?range=${k}`} className={`x-tab ${k === key ? "active" : ""}`}>{tx(v.label)}</Link>
-          ))}
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <Link href="/admin/money" className="btn btn-primary">{tx("سجل حركات المكان")}</Link>
+          <div className="x-tabs" role="tablist" aria-label={tx("الفترة")}>
+            {Object.entries(RANGES).map(([k, v]) => (
+              <Link key={k} href={`/admin?range=${k}`} className={`x-tab ${k === key ? "active" : ""}`}>{tx(v.label)}</Link>
+            ))}
+          </div>
         </div>
       </div>
 

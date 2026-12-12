@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
-import { and, eq, gt, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, ne, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -36,7 +36,12 @@ export const dynamic = "force-dynamic";
 
 const HOUR_MS = 60 * 60 * 1000;
 
-const ACTIONS = ["check_in", "add_people", "add_hours"] as const;
+const ACTIONS = [
+  "check_in",
+  "add_people",
+  "add_hours",
+  "remove_hours",
+] as const;
 type Action = (typeof ACTIONS)[number];
 
 type RequestBody = {
@@ -120,7 +125,9 @@ export async function PATCH(
 
     if (!action) {
       return NextResponse.json(
-        { error: "Action must be check_in, add_people or add_hours." },
+        { error:
+            "Action must be check_in, add_people, add_hours or remove_hours.",
+        },
         { status: 400 },
       );
     }
@@ -419,7 +426,9 @@ export async function PATCH(
       const newDurationHours =
         action === "add_hours"
           ? currentDuration + (amount ?? 0)
-          : currentDuration;
+          : action === "remove_hours"
+            ? currentDuration - (amount ?? 0)
+            : currentDuration;
 
       if (
         action === "add_people" &&
@@ -461,6 +470,12 @@ export async function PATCH(
         );
       }
 
+      if (action === "remove_hours" && newDurationHours < 1) {
+        throw new Error(
+          "A meeting room session must stay at least 1 hour.",
+        );
+      }
+
       try {
         validateMeetingRoomDuration(newDurationHours);
       } catch (error) {
@@ -471,6 +486,26 @@ export async function PATCH(
         );
       }
 
+      if (action === "remove_hours") {
+        /*
+         * A session that has already run longer than the new duration
+         * would end in the past, so the shortest sensible figure is the
+         * time already spent in the room.
+         */
+        if (
+          reservation.startAt.getTime() + newDurationHours * HOUR_MS <=
+          Date.now()
+        ) {
+          const elapsedHours = roundMoney(
+            (Date.now() - reservation.startAt.getTime()) / HOUR_MS,
+          );
+
+          throw new Error(
+            `The session already ran ${elapsedHours} hour(s), so it cannot be reduced to ${newDurationHours} hour(s).`,
+          );
+        }
+      }
+
       const newEndAt = new Date(
         reservation.startAt.getTime() +
           newDurationHours * HOUR_MS,
@@ -478,6 +513,11 @@ export async function PATCH(
 
       let mappingCalendarId: string | null = null;
 
+      /*
+       * Extending a session must not run into the room's next booking, so
+       * only add_hours checks for a conflict. Shortening a session can
+       * never collide with anything, so remove_hours skips that check.
+       */
       if (action === "add_hours") {
         const [roomConflict] = await tx
           .select({
@@ -523,7 +563,11 @@ export async function PATCH(
             "The room is already occupied during the additional time.",
           );
         }
+      }
 
+      // Both directions move the reservation's end time, so the room's
+      // Google Calendar event follows either way.
+      if (action === "add_hours" || action === "remove_hours") {
         const [mapping] = await tx
           .select({
             calendarId: meetingRoomCalendars.calendarId,
@@ -547,24 +591,27 @@ export async function PATCH(
            */
           let busy: Awaited<ReturnType<typeof getCalendarBusyPeriods>> = [];
           let busyCheckFailed = false;
-          try {
-            busy = await getCalendarBusyPeriods(
-              mapping.calendarId,
-              reservation.endAt.toISOString(),
-              newEndAt.toISOString(),
-            );
-          } catch (error) {
-            busyCheckFailed = true;
-            console.error(
-              "Meeting room add_hours: could not read Google Calendar busy periods, continuing without it:",
-              error,
-            );
-          }
 
-          if (!busyCheckFailed && busy.length > 0) {
-            throw new Error(
-              "The room is already busy in Google Calendar during the additional time.",
-            );
+          if (action === "add_hours") {
+            try {
+              busy = await getCalendarBusyPeriods(
+                mapping.calendarId,
+                reservation.endAt.toISOString(),
+                newEndAt.toISOString(),
+              );
+            } catch (error) {
+              busyCheckFailed = true;
+              console.error(
+                "Meeting room add_hours: could not read Google Calendar busy periods, continuing without it:",
+                error,
+              );
+            }
+
+            if (!busyCheckFailed && busy.length > 0) {
+              throw new Error(
+                "The room is already busy in Google Calendar during the additional time.",
+              );
+            }
           }
 
           try {
@@ -599,7 +646,7 @@ export async function PATCH(
             });
           } catch (error) {
             console.error(
-              "Meeting room add_hours: the DB was updated but the Google Calendar event could not be synced:",
+              "Meeting room hours change: the DB was updated but the Google Calendar event could not be synced:",
               error,
             );
           }
@@ -663,19 +710,26 @@ export async function PATCH(
           }, 0),
         );
 
-        const additionalPackageHours =
-          action === "add_hours"
-            ? roundMoney(newDurationHours - currentDuration)
-            : 0;
+        /*
+         * Package hours are deducted when the booking is made, so a
+         * shorter session gives the difference back to the package and a
+         * longer one takes more out of it.
+         */
+        const packageHoursChange = roundMoney(
+          newDurationHours - currentDuration,
+        );
 
-        if (additionalPackageHours > packageBalance) {
+        if (
+          packageHoursChange > 0 &&
+          packageHoursChange > packageBalance
+        ) {
           throw new Error(
-            `Insufficient meeting room package balance. Remaining: ${packageBalance} hours, required: ${additionalPackageHours} hours.`,
+            `Insufficient meeting room package balance. Remaining: ${packageBalance} hours, required: ${packageHoursChange} hours.`,
           );
         }
 
         packageRemainingHours = roundMoney(
-          Math.max(0, packageBalance - additionalPackageHours),
+          Math.max(0, packageBalance - packageHoursChange),
         );
       }
 
@@ -761,12 +815,15 @@ export async function PATCH(
         })
         .where(eq(bookings.id, booking.id));
 
-      if (packagePurchaseId && action === "add_hours") {
-        const additionalHours = roundMoney(
+      if (
+        packagePurchaseId &&
+        (action === "add_hours" || action === "remove_hours")
+      ) {
+        const packageHoursChange = roundMoney(
           newDurationHours - currentDuration,
         );
 
-        if (additionalHours > 0) {
+        if (packageHoursChange > 0) {
           const idempotencyKey =
             `meeting-room-adjust-hours:${reservation.id}:${newDurationHours.toFixed(2)}`;
 
@@ -775,8 +832,22 @@ export async function PATCH(
             reservationId: reservation.id,
             userId: user.id,
             entryType: "usage",
-            hoursDelta: `-${additionalHours.toFixed(2)}`,
+            hoursDelta: `-${packageHoursChange.toFixed(2)}`,
             reason: `Additional meeting room hours for session #${reservation.id}`,
+            idempotencyKey,
+          });
+        } else if (packageHoursChange < 0) {
+          const refundedHours = roundMoney(-packageHoursChange);
+          const idempotencyKey =
+            `meeting-room-reduce-hours:${reservation.id}:${newDurationHours.toFixed(2)}`;
+
+          await tx.insert(meetingRoomPackageUsageLedger).values({
+            packagePurchaseId,
+            reservationId: reservation.id,
+            userId: user.id,
+            entryType: "refund",
+            hoursDelta: refundedHours.toFixed(2),
+            reason: `Shorter meeting room session #${reservation.id}: ${refundedHours} hour(s) returned`,
             idempotencyKey,
           });
         }
@@ -789,6 +860,24 @@ export async function PATCH(
               updatedAt: new Date(),
             })
             .where(eq(customerMeetingRoomPackages.id, packagePurchaseId));
+        } else if (packageHoursChange < 0) {
+          // Returning hours can bring an exhausted package back to life.
+          await tx
+            .update(customerMeetingRoomPackages)
+            .set({
+              status: "active",
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(customerMeetingRoomPackages.id, packagePurchaseId),
+                eq(customerMeetingRoomPackages.status, "exhausted"),
+                or(
+                  isNull(customerMeetingRoomPackages.expiresAt),
+                  gt(customerMeetingRoomPackages.expiresAt, new Date()),
+                ),
+              ),
+            );
         }
       }
 
@@ -816,6 +905,9 @@ export async function PATCH(
           fnbTotal: fnbTotal.toFixed(2),
           grandTotal: grandTotal.toFixed(2),
           packagePurchaseId: packagePurchaseId ?? null,
+          packageHoursChange: roundMoney(
+            newDurationHours - currentDuration,
+          ),
           packageRemainingHours,
           googleEventId:
             reservation.googleEventId ?? null,

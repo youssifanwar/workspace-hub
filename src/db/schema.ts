@@ -2035,3 +2035,54 @@ export const guestPasses = pgTable("guest_passes", {
   createdByUserId: integer("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// =============================================================================
+// DIRECT F&B SALES (walk-in / POS, not attached to a customer session)
+//
+// These tables were created by hand on the live database and were never
+// declared here, so `drizzle-kit push` on a fresh database left the direct
+// sale page failing and the shift page crashing on `fnb_sales`. Declaring
+// them keeps a rebuilt database complete.
+// =============================================================================
+
+export const fnbSales = pgTable("fnb_sales", {
+  id: serial("id").primaryKey(),
+  shiftId: integer("shift_id").references(() => shifts.id, {
+    onDelete: "set null",
+  }),
+  userId: integer("user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  subtotal: numeric("subtotal", { precision: 12, scale: 2 })
+    .notNull()
+    .default("0"),
+  discount: numeric("discount", { precision: 12, scale: 2 })
+    .notNull()
+    .default("0"),
+  total: numeric("total", { precision: 12, scale: 2 }).notNull(),
+  paidAmount: numeric("paid_amount", { precision: 12, scale: 2 }).notNull(),
+  changeAmount: numeric("change_amount", { precision: 12, scale: 2 })
+    .notNull()
+    .default("0"),
+  paymentMethod: paymentMethodEnum("payment_method")
+    .notNull()
+    .default("cash"),
+  note: text("note"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const fnbSaleItems = pgTable("fnb_sale_items", {
+  id: serial("id").primaryKey(),
+  saleId: integer("sale_id")
+    .notNull()
+    .references(() => fnbSales.id, { onDelete: "cascade" }),
+  productId: integer("product_id").references(() => products.id, {
+    onDelete: "set null",
+  }),
+  nameSnapshot: varchar("name_snapshot", { length: 200 }).notNull(),
+  unitPrice: numeric("unit_price", { precision: 12, scale: 2 }).notNull(),
+  quantity: integer("quantity").notNull(),
+  itemNote: text("item_note"),
+});

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useFmt } from "@/lib/lang-context";
+import { formatHoursLabel, pickLocalizedName } from "@/lib/hours-label";
 
 export type OwnedMeetingPackage = {
   id: number;
@@ -19,6 +20,8 @@ type MeetingPackageDefinition = {
   price: number | string;
   validityDays: number | null;
   status: string;
+  isSubscription?: boolean;
+  hoursPerDay?: number | string | null;
 };
 
 type PayMethod = "cash" | "visa" | "instapay" | "balance";
@@ -60,6 +63,8 @@ export default function MeetingPackagePurchase({
   const [catalog, setCatalog] = useState<MeetingPackageDefinition[]>([]);
   const [packageId, setPackageId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PayMethod>("cash");
+  const [subStart, setSubStart] = useState("");
+  const [subEnd, setSubEnd] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -88,8 +93,26 @@ export default function MeetingPackagePurchase({
     }
   }
 
+  const selectedPackage = catalog.find((pkg) => pkg.id === Number(packageId));
+  const selectedIsSubscription = selectedPackage?.isSubscription === true;
+  const subscriptionDays = (() => {
+    if (!subStart || !subEnd) return 0;
+    const start = new Date(subStart + "T00:00:00Z").getTime();
+    const end = new Date(subEnd + "T00:00:00Z").getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 0;
+    return Math.floor((end - start) / 86400000) + 1;
+  })();
+  const subscriptionHours =
+    subscriptionDays > 0
+      ? subscriptionDays * Number(selectedPackage?.hoursPerDay ?? 0)
+      : 0;
+
   async function sellPackage() {
     if (!customerId || !packageId || saving) return;
+    if (selectedIsSubscription && subscriptionDays <= 0) {
+      setError(tx("Pick the subscription's from and to dates first."));
+      return;
+    }
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -103,6 +126,9 @@ export default function MeetingPackagePurchase({
           packageId: Number(packageId),
           paymentMethod,
           purchasedAt: new Date().toISOString(),
+          ...(selectedIsSubscription
+            ? { subscriptionStartsOn: subStart, subscriptionEndsOn: subEnd }
+            : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -170,7 +196,11 @@ export default function MeetingPackagePurchase({
                   {catalog.length === 0 && <option value="">{tx("No active packages")}</option>}
                   {catalog.map((pkg) => (
                     <option key={pkg.id} value={pkg.id}>
-                      {pkg.name} · {Number(pkg.totalHours)}h · {money(pkg.price, currency)}
+                      {pickLocalizedName(pkg.name, f.en)} ·{" "}
+                      {pkg.isSubscription
+                        ? `${formatHoursLabel(Number(pkg.hoursPerDay ?? 0), f.en)} / ${f.en ? "day" : "يوم"}`
+                        : `${Number(pkg.totalHours)}h`}{" "}
+                      · {money(pkg.price, currency)}
                     </option>
                   ))}
                 </select>
@@ -180,13 +210,58 @@ export default function MeetingPackagePurchase({
                 return selected ? (
                   <div className="rounded-xl border border-white bg-white/80 p-3 flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-sm font-semibold text-slate-800">{selected.name}</div>
-                      <div className="text-xs text-slate-500">{Number(selected.totalHours)} package hours{selected.validityDays ? ` · valid ${selected.validityDays} days` : " · no expiry"}</div>
+                      <div className="text-sm font-semibold text-slate-800">{pickLocalizedName(selected.name, f.en)}</div>
+                      <div className="text-xs text-slate-500">
+                        {selected.isSubscription
+                          ? `${formatHoursLabel(Number(selected.hoursPerDay ?? 0), f.en)} ${f.en ? "per day" : "كل يوم"}${
+                              subscriptionDays > 0
+                                ? ` · ${subscriptionDays} ${f.en ? "days" : "يوم"} · ${formatHoursLabel(subscriptionHours, f.en)}`
+                                : ""
+                            }`
+                          : `${Number(selected.totalHours)} ${f.en ? "package hours" : "ساعة في الباقة"}${
+                              selected.validityDays
+                                ? ` · ${f.en ? "valid" : "صالحة"} ${selected.validityDays} ${f.en ? "days" : "يوم"}`
+                                : f.en
+                                  ? " · no expiry"
+                                  : " · بدون تاريخ انتهاء"
+                            }`}
+                      </div>
                     </div>
                     <div className="font-bold text-indigo-700 tabular-nums">{money(selected.price, currency)}</div>
                   </div>
                 ) : null;
               })()}
+              {selectedIsSubscription && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="label" htmlFor="meeting-sub-start">
+                      {f.en ? "From" : "من تاريخ"}
+                    </label>
+                    <input
+                      id="meeting-sub-start"
+                      className="input w-full"
+                      type="date"
+                      value={subStart}
+                      disabled={saving}
+                      onChange={(e) => setSubStart(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="meeting-sub-end">
+                      {f.en ? "To" : "إلى تاريخ"}
+                    </label>
+                    <input
+                      id="meeting-sub-end"
+                      className="input w-full"
+                      type="date"
+                      value={subEnd}
+                      disabled={saving}
+                      onChange={(e) => setSubEnd(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="label" htmlFor="meeting-package-payment">{tx("Payment method")}</label>
                 <select
@@ -206,7 +281,13 @@ export default function MeetingPackagePurchase({
                 type="button"
                 className="btn btn-primary w-full justify-center"
                 onClick={sellPackage}
-                disabled={saving || loadingPackages || !packageId || catalog.length === 0}
+                disabled={
+                  saving ||
+                  loadingPackages ||
+                  !packageId ||
+                  catalog.length === 0 ||
+                  (selectedIsSubscription && subscriptionDays <= 0)
+                }
               >
                 {saving ? tx("Selling package…") : tx("Confirm package sale")}
               </button>

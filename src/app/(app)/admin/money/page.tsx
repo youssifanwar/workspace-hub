@@ -354,6 +354,7 @@ export default async function MoneyHistoryPage({
         <Link href={`/admin/money?day=${todayRow?.d ?? selected}`} className="btn btn-ghost">{tx("النهارده")}</Link>
       </form>
 
+      <div className="money-stats">
       <StatStrip
         items={[
           { label: tx("إيراد اليوم"), value: f.money(revenue), hint: `${tx("بعد خصم")} ${f.money(onAccount)} ${tx("على الحساب")}`, tone: "green" },
@@ -364,6 +365,29 @@ export default async function MoneyHistoryPage({
           { label: tx("صافي اليوم"), value: f.money(net), hint: `${tx("مصروفات")} ${f.money(expensesOut)}`, tone: "slate" },
         ]}
       />
+      </div>
+
+      <style>{`
+      .money-moves .meta-staff, .money-moves .meta-method, .money-moves .meta-amount, .money-moves .meta-time { display: none; }
+      @media (max-width: 1600px) {
+      .money-moves .col-staff, .money-moves .col-shift, .money-moves .col-method { display: none; }
+      .money-moves .meta-staff, .money-moves .meta-method { display: block; }
+      .money-moves th, .money-moves td { padding-left: 7px; padding-right: 7px; }
+      .money-moves td { white-space: normal; word-break: break-word; }
+      }
+      @media (max-width: 1200px) {
+      .money-moves th, .money-moves td { padding-left: 5px; padding-right: 5px; }
+      .money-moves td { font-size: 13px; }
+      .money-moves .col-amount, .money-moves .col-time { display: none; }
+      .money-moves .meta-amount, .money-moves .meta-time { display: block; }
+      .money-moves { table-layout: fixed; }
+      }
+      @media (max-width: 1600px) {
+      .money-stats .v2-stat { padding: 14px 12px; }
+      .money-stats .v2-stat-value { font-size: 21px; white-space: nowrap; }
+      .money-stats .v2-stat-label { font-size: 11.5px; }
+      }
+      `}</style>
 
       <div className="v2-two" style={{ marginTop: 20 }}>
         <Panel title={tx("حركات اليوم")} meta={`${rows.length} ${tx("حركة")}`} flush>
@@ -371,22 +395,26 @@ export default async function MoneyHistoryPage({
             <div className="v2-empty">{tx("مفيش حركات في اليوم ده.")}</div>
           ) : (
             <div className="x-table-wrap">
-              <table className="v2-tbl">
+              {/* On a laptop the table is wider than its panel, which pushed the
+                  amount and the staff name out of sight. Below 1600px the staff
+                  and shift columns fold under the description, and below 1200px
+                  the method does too, so الوقت / الحركة / البيان / المبلغ always fit. */}
+              <table className="v2-tbl money-moves">
                 <thead>
                   <tr>
-                    <th>{tx("الوقت")}</th>
+                    <th className="col-time">{tx("الوقت")}</th>
                     <th>{tx("الحركة")}</th>
                     <th>{tx("البيان")}</th>
-                    <th>{tx("الطريقة")}</th>
-                    <th className="num">{tx("المبلغ")}</th>
-                    <th>{tx("الموظف")}</th>
-                    <th>{tx("الشيفت")}</th>
+                    <th className="col-method">{tx("الطريقة")}</th>
+                    <th className="num col-amount">{tx("المبلغ")}</th>
+                    <th className="col-staff">{tx("الموظف")}</th>
+                    <th className="col-shift">{tx("الشيفت")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((row, index) => (
                     <tr key={`${row.source}-${row.at}-${index}`}>
-                      <td className="muted" style={{ whiteSpace: "nowrap" }}>{timeOf(row.at)}</td>
+                      <td className="muted col-time" style={{ whiteSpace: "nowrap" }}>{timeOf(row.at)}</td>
                       <td>
                         <span className={`v2-tag ${row.kind === "out" ? "red" : row.kind === "account" ? "amber" : "green"}`}>
                           {tx(SOURCE_LABEL[row.source] ?? row.source)}
@@ -410,14 +438,38 @@ export default async function MoneyHistoryPage({
                             {tx("منها")} {f.money(row.credit_used)} {tx("من الرصيد")}
                           </div>
                         ) : null}
+                        <div className="meta-time" style={{ fontSize: 11, color: "#64748b" }}>
+                          {timeOf(row.at)}
+                        </div>
+                        <div className="meta-staff" style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                          {row.staff ?? "—"}
+                          {row.shift_id ? ` · #${row.shift_id}` : ""}
+                        </div>
+                        <div className="meta-method" style={{ fontSize: 11, color: "#64748b" }}>
+                          {row.method ? f.pay(row.method) : "—"}
+                        </div>
+                        <div
+                          className="meta-amount"
+                          dir="ltr"
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 700,
+                            marginTop: 2,
+                            textAlign: "right",
+                            color: row.kind === "out" ? "#b91c1c" : "#111827",
+                          }}
+                        >
+                          {row.kind === "out" ? "−" : row.kind === "account" ? "" : "+"}
+                          {f.number(row.amount)}
+                        </div>
                       </td>
-                      <td className="muted">{row.method ? f.pay(row.method) : "—"}</td>
-                      <td className="num" dir="ltr" style={{ color: row.kind === "out" ? "#b91c1c" : "#111827", fontWeight: 700 }}>
+                      <td className="muted col-method">{row.method ? f.pay(row.method) : "—"}</td>
+                      <td className="num col-amount" dir="ltr" style={{ color: row.kind === "out" ? "#b91c1c" : "#111827", fontWeight: 700 }}>
                         {row.kind === "out" ? "−" : row.kind === "account" ? "" : "+"}
                         {f.number(row.amount)}
                       </td>
-                      <td className="muted">{row.staff ?? "—"}</td>
-                      <td className="muted">{row.shift_id ? shiftsByDay.get(row.shift_id) ?? `#${row.shift_id}` : "—"}</td>
+                      <td className="muted col-staff">{row.staff ?? "—"}</td>
+                      <td className="muted col-shift">{row.shift_id ? shiftsByDay.get(row.shift_id) ?? `#${row.shift_id}` : "—"}</td>
                     </tr>
                   ))}
                 </tbody>

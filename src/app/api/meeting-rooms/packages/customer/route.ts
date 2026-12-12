@@ -601,13 +601,56 @@ export async function POST(req: Request) {
         throw new SaleError("Package has an invalid price.", 500);
       }
 
-      const expiresAt =
-        pkg.validityDays && pkg.validityDays > 0
-          ? new Date(
-              paymentDate.getTime() +
-                pkg.validityDays * 24 * 60 * 60 * 1000,
-            )
-          : null;
+      /*
+       * Monthly subscription: the owner picks the range when he sells it, and
+       * the hours included are the daily allowance times the days in that
+       * range. Nothing here is fixed in code.
+       */
+      let subscriptionStartsOn: string | null = null;
+      let subscriptionEndsOn: string | null = null;
+      let hoursPerDay: number | null = null;
+      let purchasedHours = totalHours;
+      let expiresAt: Date | null = null;
+
+      if (pkg.isSubscription) {
+        const rawStart = String(body.subscriptionStartsOn ?? "").slice(0, 10);
+        const rawEnd = String(body.subscriptionEndsOn ?? "").slice(0, 10);
+        const startDay = new Date(rawStart + "T00:00:00Z");
+        const endDay = new Date(rawEnd + "T00:00:00Z");
+        const dateShape = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
+        if (
+          !dateShape.test(rawStart) ||
+          !dateShape.test(rawEnd) ||
+          Number.isNaN(startDay.getTime()) ||
+          Number.isNaN(endDay.getTime()) ||
+          endDay.getTime() < startDay.getTime()
+        ) {
+          throw new SaleError(
+            "A subscription needs a from date and a to date, with the end on or after the start.",
+            400,
+          );
+        }
+
+        const days =
+          Math.floor(
+            (endDay.getTime() - startDay.getTime()) / (24 * 60 * 60 * 1000),
+          ) + 1;
+
+        hoursPerDay = Number(pkg.hoursPerDay);
+        if (!Number.isFinite(hoursPerDay) || hoursPerDay <= 0) {
+          throw new SaleError("This subscription has no hours per day.", 500);
+        }
+
+        purchasedHours = Math.round(hoursPerDay * days * 100) / 100;
+        subscriptionStartsOn = rawStart;
+        subscriptionEndsOn = rawEnd;
+        expiresAt = new Date(endDay.getTime() + 24 * 60 * 60 * 1000 - 1);
+      } else if (pkg.validityDays && pkg.validityDays > 0) {
+        expiresAt = new Date(
+          paymentDate.getTime() + pkg.validityDays * 24 * 60 * 60 * 1000,
+        );
+      }
 
       const [purchase] = await tx
         .insert(customerMeetingRoomPackages)
@@ -615,10 +658,18 @@ export async function POST(req: Request) {
           customerId: customer.id,
           packageId: pkg.id,
           packageNameSnapshot: pkg.name,
-          totalHoursSnapshot: totalHours.toFixed(2),
+          totalHoursSnapshot: purchasedHours.toFixed(2),
           discountPercentSnapshot: Number(pkg.discountPercent).toFixed(2),
           priceSnapshot: price.toFixed(2),
           validityDaysSnapshot: pkg.validityDays,
+
+          isSubscription: pkg.isSubscription,
+
+          hoursPerDay:
+            hoursPerDay !== null ? hoursPerDay.toFixed(2) : null,
+
+          subscriptionStartsOn,
+          subscriptionEndsOn,
           purchasedAt: paymentDate,
           startsAt: paymentDate,
           expiresAt,

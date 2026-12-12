@@ -479,6 +479,18 @@ export const meetingRoomPackages = pgTable(
 
     validityDays: integer("validity_days"),
 
+    /*
+     * Monthly room subscription. The owner sets every figure: the price and
+     * the hours included per day; the date range is chosen per customer when
+     * the subscription is sold. Nothing here is fixed in code.
+     */
+    isSubscription: boolean("is_subscription").notNull().default(false),
+
+    hoursPerDay: numeric("hours_per_day", {
+      precision: 6,
+      scale: 2,
+    }),
+
     description: text("description"),
 
     status: meetingRoomPackageStatusEnum("status")
@@ -710,6 +722,22 @@ export const customerMeetingRoomPackages = pgTable(
     }).notNull(),
 
     validityDaysSnapshot: integer("validity_days_snapshot"),
+
+    /*
+     * Set when this purchase is a monthly room subscription: the range the
+     * owner sold, and the hours the customer gets each day inside it. Hours
+     * beyond the daily allowance are billed normally and stay visible.
+     */
+    isSubscription: boolean("is_subscription").notNull().default(false),
+
+    hoursPerDay: numeric("hours_per_day", {
+      precision: 6,
+      scale: 2,
+    }),
+
+    subscriptionStartsOn: date("subscription_starts_on"),
+
+    subscriptionEndsOn: date("subscription_ends_on"),
 
     purchasedAt: timestamp("purchased_at", {
       withTimezone: true,

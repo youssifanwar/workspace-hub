@@ -41,6 +41,8 @@ import {
   type Recurrence,
 } from "@/lib/meeting-recurrence";
 
+import { loadTimezone } from "@/lib/timezone";
+
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -1237,9 +1239,13 @@ export async function POST(
 
             let packageBalance = 0;
 
-            const packageHoursRequired =
-              durationHours *
-              occurrences.length;
+            /*
+             * A subscription covers the hours inside its daily allowance and
+             * bills the rest normally, so what the package pays for is the
+             * covered part, not always the whole booking.
+             */
+            let coveredHoursPerOccurrence = durationHours;
+            let subscriptionHoursLeft: number | null = null;
 
             let packageDiscountPercent = 0;
 
@@ -1281,6 +1287,18 @@ export async function POST(
 
                     expiresAt:
                       customerMeetingRoomPackages.expiresAt,
+
+                    isSubscription:
+                      customerMeetingRoomPackages.isSubscription,
+
+                    hoursPerDay:
+                      customerMeetingRoomPackages.hoursPerDay,
+
+                    subscriptionStartsOn:
+                      customerMeetingRoomPackages.subscriptionStartsOn,
+
+                    subscriptionEndsOn:
+                      customerMeetingRoomPackages.subscriptionEndsOn,
                   })
                   .from(
                     customerMeetingRoomPackages,
@@ -1404,6 +1422,59 @@ export async function POST(
                   packageBalance * 100,
                 ) / 100;
 
+              /*
+               * Subscription: cover only what is left of that day's allowance.
+               * Extra hours are priced normally further down and never block
+               * the booking. Recurring bookings keep the all-or-nothing rule,
+               * since every occurrence has its own day.
+               */
+              if (
+                purchase.isSubscription &&
+                occurrences.length === 1
+              ) {
+                const timezone = await loadTimezone();
+                const hoursPerDay = Number(purchase.hoursPerDay ?? 0);
+                const dayStart = occurrences[0]?.start;
+
+                if (
+                  !Number.isFinite(hoursPerDay) ||
+                  hoursPerDay <= 0 ||
+                  !dayStart
+                ) {
+                  throw new Error(
+                    "This subscription has no hours per day set.",
+                  );
+                }
+
+                const usedRows = await tx.execute(sql`
+                  SELECT COALESCE(SUM(package_hours_used), 0) AS used
+                  FROM meeting_room_reservations
+                  WHERE package_purchase_id = ${purchase.id}
+                    AND status <> 'cancelled'
+                    AND (start_at AT TIME ZONE ${timezone})::date
+                      = (${dayStart.toISOString()}::timestamptz AT TIME ZONE ${timezone})::date
+                `);
+
+                const usedOnDay = Number(
+                  (usedRows.rows?.[0] as { used?: unknown } | undefined)?.used ?? 0,
+                );
+
+                subscriptionHoursLeft = Math.max(
+                  0,
+                  Math.round(
+                    (hoursPerDay - (Number.isFinite(usedOnDay) ? usedOnDay : 0)) * 100,
+                  ) / 100,
+                );
+
+                coveredHoursPerOccurrence = Math.min(
+                  durationHours,
+                  subscriptionHoursLeft,
+                );
+              }
+
+              const packageHoursRequired =
+                coveredHoursPerOccurrence * occurrences.length;
+
               if (
                 packageBalance <
                 packageHoursRequired
@@ -1431,19 +1502,36 @@ export async function POST(
             // on the current pricing rules at the moment of reservation creation.
             // ---------------------------------------------------------------------
 
+            // Only the hours the subscription does not cover are charged.
+            const billedHoursPerOccurrence =
+              Math.max(0, durationHours - coveredHoursPerOccurrence);
+
+            /*
+             * A booking is free only when a subscription covered every hour of
+             * it. Any other booking - including every normal package booking -
+             * is priced exactly as before.
+             */
+            const fullyCoveredBySubscription =
+              subscriptionHoursLeft !== null &&
+              billedHoursPerOccurrence === 0;
+
             const finalBilling =
               await calculateMeetingRoomBooking({
                 deskId: lockedRoom.id,
                 attendeeCount,
-                durationHours,
+                durationHours:
+                  billedHoursPerOccurrence > 0
+                    ? billedHoursPerOccurrence
+                    : durationHours,
               });
 
-            const subtotalPerOccurrence =
-              Math.round(
-                Number(
-                  finalBilling.subtotalAmount,
-                ) * 100,
-              ) / 100;
+            const subtotalPerOccurrence = fullyCoveredBySubscription
+              ? 0
+              : Math.round(
+                  Number(
+                    finalBilling.subtotalAmount,
+                  ) * 100,
+                ) / 100;
 
             const finalHourlyRate =
               Number(
@@ -1653,7 +1741,7 @@ export async function POST(
             // PACKAGE USAGE
             // ---------------------------------------------------------------------
 
-            if (packagePurchase) {
+            if (packagePurchase && packageHoursRequired > 0) {
               const firstReservation =
                 insertedReservations[0];
 

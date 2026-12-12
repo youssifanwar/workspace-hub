@@ -14,12 +14,17 @@ import {
   meetingRoomReservations,
   users,
 } from "@/db/schema";
+import {
+  formatHoursLabel,
+  pickLocalizedName,
+} from "@/lib/hours-label";
 import { canManage, getCurrentUser } from "@/lib/auth";
 import { getSetting } from "@/lib/settings";
 import { PageBar, Panel, StatStrip } from "../../_components/ui";
 import CustomerEditButton from "../CustomerEditButton";
 import CustomerBalanceButton from "../CustomerBalanceButton";
 import CustomerPackagesButton from "../CustomerPackagesButton";
+import RenewSubscriptionButton from "../RenewSubscriptionButton";
 import { getLang } from "@/lib/i18n";
 import { makeFmt } from "@/lib/i18n-shared";
 import { activeTimeZone, loadTimezone } from "@/lib/timezone";
@@ -159,6 +164,8 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
         id: meetingRoomReservations.id,
         bookingId: meetingRoomReservations.bookingId,
         durationHours: meetingRoomReservations.durationHours,
+        packagePurchaseId: meetingRoomReservations.packagePurchaseId,
+        packageHoursUsed: meetingRoomReservations.packageHoursUsed,
         startAt: meetingRoomReservations.startAt,
         endAt: meetingRoomReservations.endAt,
         total: meetingRoomReservations.totalAmount,
@@ -222,6 +229,18 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
 
   // A meeting room session is a customer booking too, so its debt line should
   // read as the room and the hours booked, not as a plain session.
+  // Hours already drawn from each meeting-room package or subscription.
+  const packageHoursUsedById = new Map<number, number>();
+  for (const reservation of reservations) {
+    if (!reservation.packagePurchaseId) continue;
+    if (reservation.status === "cancelled") continue;
+    const used = Number(reservation.packageHoursUsed ?? 0);
+    packageHoursUsedById.set(
+      reservation.packagePurchaseId,
+      round2((packageHoursUsedById.get(reservation.packagePurchaseId) ?? 0) + used),
+    );
+  }
+
   const roomByBooking = new Map<
     number,
     { roomName: string; hours: number }
@@ -292,12 +311,24 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
       lines.push({
         key: `b${bookingId}-seat`,
         label: roomByBooking.has(bookingId)
-          ? `${f.en ? "Meeting room" : "قاعة الاجتماعات"} · ${
-              roomByBooking.get(bookingId)?.roomName ?? ""
-            } · ${roomByBooking.get(bookingId)?.hours ?? 0} ${
-              f.en ? "hours" : "ساعات"
-            }`
-          : `${tx("جلسة")}${booking?.deskName ? ` · ${booking.deskName}` : ""}`,
+          ? [
+              f.en ? "Meeting room" : "قاعة الاجتماعات",
+              pickLocalizedName(
+                roomByBooking.get(bookingId)?.roomName,
+                f.en,
+              ),
+              formatHoursLabel(
+                roomByBooking.get(bookingId)?.hours ?? 0,
+                f.en,
+              ),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : `${tx("جلسة")}${
+              booking?.deskName
+                ? ` · ${pickLocalizedName(booking.deskName, f.en)}`
+                : ""
+            }`,
         qty: null,
         amount: seat,
       });
@@ -578,7 +609,9 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
                             {row.bookingId ? (
                               <Link href={`/bookings/${row.bookingId}`} style={{ color: "inherit" }}>
                                 {tx("جلسة")} #{row.bookingId}
-                                {booking?.deskName ? ` · ${booking.deskName}` : ""}
+                                {booking?.deskName
+                                  ? ` · ${pickLocalizedName(booking.deskName, f.en)}`
+                                  : ""}
                               </Link>
                             ) : null}
                             {row.note ? <div style={{ fontSize: 11, opacity: 0.8 }}>{prettyNote(row.note, f.en)}</div> : null}
@@ -641,12 +674,52 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
                       <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>{tx(STATUS_LABEL[p.status] ?? p.status)}</span>
                     </div>
                   ))}
-                  {meetingPkgs.map((p) => (
-                    <div key={`m${p.id}`} className="v2-list-row">
-                      <div><b>{p.packageNameSnapshot}</b><small>{tx("باقة غرف اجتماعات")} · {f.money(Number(p.priceSnapshot))}</small></div>
-                      <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>{tx(STATUS_LABEL[p.status] ?? p.status)}</span>
-                    </div>
-                  ))}
+                  {meetingPkgs.map((p) => {
+                    const usedHours = packageHoursUsedById.get(p.id) ?? 0;
+                    const totalHours = Number(p.totalHoursSnapshot);
+                    const leftHours = Math.max(0, round2(totalHours - usedHours));
+
+                    return (
+                      <div key={`m${p.id}`} className="v2-list-row">
+                        <div>
+                          <b>{pickLocalizedName(p.packageNameSnapshot, f.en)}</b>
+                          {p.isSubscription ? (
+                            <small>
+                              {f.en ? "Monthly subscription" : "اشتراك شهري"} ·{" "}
+                              {p.subscriptionStartsOn ?? "—"} →{" "}
+                              {p.subscriptionEndsOn ?? "—"} ·{" "}
+                              {formatHoursLabel(Number(p.hoursPerDay ?? 0), f.en)}{" "}
+                              {f.en ? "per day" : "كل يوم"} ·{" "}
+                              {f.en
+                                ? `${usedHours} of ${totalHours} hours used, ${leftHours} left`
+                                : `${usedHours} من ${totalHours} ساعة مستخدمة، فاضل ${leftHours}`}{" "}
+                              · {f.money(Number(p.priceSnapshot))}
+                            </small>
+                          ) : (
+                            <small>
+                              {tx("باقة غرف اجتماعات")} ·{" "}
+                              {f.money(Number(p.priceSnapshot))}
+                            </small>
+                          )}
+                        </div>
+                        {p.isSubscription && manage ? (
+                          <div className="flex items-center gap-2">
+                            <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>
+                              {tx(STATUS_LABEL[p.status] ?? p.status)}
+                            </span>
+                            <RenewSubscriptionButton
+                              purchaseId={p.id}
+                              name={pickLocalizedName(p.packageNameSnapshot, f.en)}
+                            />
+                          </div>
+                        ) : (
+                          <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>
+                            {tx(STATUS_LABEL[p.status] ?? p.status)}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </Panel>
@@ -675,7 +748,11 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
                       return (
                         <tr key={v.id}>
                           <td className="muted">{v.checkedInAt ? f.date(v.checkedInAt, tz) : "—"}</td>
-                          <td>{v.deskName ?? tx("مساحة مفتوحة")}</td>
+                          <td>
+                            {v.deskName
+                              ? pickLocalizedName(v.deskName, f.en)
+                              : tx("مساحة مفتوحة")}
+                          </td>
                           <td>{v.checkedInAt ? f.duration(v.checkedInAt, v.checkedOutAt) : "—"}</td>
                           <td className="num">{f.money(Number(v.seatCharge ?? 0))}</td>
                           <td className="num">{f.money(Number(v.ordersTotal ?? 0))}</td>

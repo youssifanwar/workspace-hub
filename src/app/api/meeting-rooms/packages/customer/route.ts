@@ -20,6 +20,7 @@ import {
 
 import { getActiveShiftForUser } from "@/lib/shift";
 import { applyBalanceChange, BalanceError } from "@/lib/customer-balance";
+import { loadTimezone } from "@/lib/timezone";
 
 import {
   getCurrentUser,
@@ -601,13 +602,56 @@ export async function POST(req: Request) {
         throw new SaleError("Package has an invalid price.", 500);
       }
 
-      const expiresAt =
-        pkg.validityDays && pkg.validityDays > 0
-          ? new Date(
-              paymentDate.getTime() +
-                pkg.validityDays * 24 * 60 * 60 * 1000,
-            )
-          : null;
+      /*
+       * Monthly subscription: one calendar month starting on the day it is
+       * sold, at the price and daily hours the owner set. Nothing here is
+       * typed by hand, and a renewal repeats the same terms for the next
+       * month.
+       */
+      let subscriptionStartsOn: string | null = null;
+      let subscriptionEndsOn: string | null = null;
+      let hoursPerDay: number | null = null;
+      let purchasedHours = totalHours;
+      let expiresAt: Date | null = null;
+
+      if (pkg.isSubscription) {
+        hoursPerDay = Number(pkg.hoursPerDay);
+        if (!Number.isFinite(hoursPerDay) || hoursPerDay <= 0) {
+          throw new SaleError("This subscription has no hours per day.", 500);
+        }
+
+        const timezone = await loadTimezone();
+        const today = new Intl.DateTimeFormat("en-CA", {
+          timeZone: timezone,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(paymentDate);
+
+        // en-CA formats as YYYY-MM-DD, the date the customer is standing in.
+        const startDay = new Date(today + "T00:00:00Z");
+        const endDay = new Date(
+          Date.UTC(
+            startDay.getUTCFullYear(),
+            startDay.getUTCMonth() + 1,
+            startDay.getUTCDate() - 1,
+          ),
+        );
+
+        const days =
+          Math.floor(
+            (endDay.getTime() - startDay.getTime()) / (24 * 60 * 60 * 1000),
+          ) + 1;
+
+        purchasedHours = Math.round(hoursPerDay * days * 100) / 100;
+        subscriptionStartsOn = today;
+        subscriptionEndsOn = endDay.toISOString().slice(0, 10);
+        expiresAt = new Date(endDay.getTime() + 24 * 60 * 60 * 1000 - 1);
+      } else if (pkg.validityDays && pkg.validityDays > 0) {
+        expiresAt = new Date(
+          paymentDate.getTime() + pkg.validityDays * 24 * 60 * 60 * 1000,
+        );
+      }
 
       const [purchase] = await tx
         .insert(customerMeetingRoomPackages)
@@ -615,10 +659,18 @@ export async function POST(req: Request) {
           customerId: customer.id,
           packageId: pkg.id,
           packageNameSnapshot: pkg.name,
-          totalHoursSnapshot: totalHours.toFixed(2),
+          totalHoursSnapshot: purchasedHours.toFixed(2),
           discountPercentSnapshot: Number(pkg.discountPercent).toFixed(2),
           priceSnapshot: price.toFixed(2),
           validityDaysSnapshot: pkg.validityDays,
+
+          isSubscription: pkg.isSubscription,
+
+          hoursPerDay:
+            hoursPerDay !== null ? hoursPerDay.toFixed(2) : null,
+
+          subscriptionStartsOn,
+          subscriptionEndsOn,
           purchasedAt: paymentDate,
           startsAt: paymentDate,
           expiresAt,

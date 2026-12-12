@@ -1246,6 +1246,7 @@ export async function POST(
              */
             let coveredHoursPerOccurrence = durationHours;
             let subscriptionHoursLeft: number | null = null;
+            let packageHoursRequired = 0;
 
             let packageDiscountPercent = 0;
 
@@ -1472,7 +1473,7 @@ export async function POST(
                 );
               }
 
-              const packageHoursRequired =
+              packageHoursRequired =
                 coveredHoursPerOccurrence * occurrences.length;
 
               if (

@@ -22,6 +22,8 @@ type MeetingRoomPackage = {
   price: string;
   validityDays: number | null;
   description: string | null;
+  isSubscription?: boolean;
+  hoursPerDay?: string | null;
   status: PackageStatus;
   createdAt: string;
   updatedAt: string;
@@ -274,6 +276,11 @@ export default function MeetingRoomPackagesAdmin({
           description:
             pkg.description ??
             "",
+          isSubscription: Boolean(pkg.isSubscription),
+          hoursPerDay:
+            pkg.hoursPerDay === null || pkg.hoursPerDay === undefined
+              ? ""
+              : String(Number(pkg.hoursPerDay)),
         },
       }),
     );

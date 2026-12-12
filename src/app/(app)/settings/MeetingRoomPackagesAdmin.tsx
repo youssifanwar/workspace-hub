@@ -34,6 +34,9 @@ type PackageForm = {
   price: string;
   validityDays: string;
   description: string;
+  /** Monthly room subscription: the price buys one month at these daily hours. */
+  isSubscription: boolean;
+  hoursPerDay: string;
 };
 
 /* ============================================================================
@@ -63,6 +66,8 @@ function emptyForm(): PackageForm {
     price: "",
     validityDays: "",
     description: "",
+    isSubscription: false,
+    hoursPerDay: "8",
   };
 }
 
@@ -300,13 +305,21 @@ export default function MeetingRoomPackagesAdmin({
       return "Package name is too long.";
     }
 
-    const totalHours =
-      Number(
-        currentForm.totalHours,
-      );
+    if (currentForm.isSubscription) {
+      const hoursPerDay = Number(currentForm.hoursPerDay);
 
-    if (!Number.isInteger(totalHours) || totalHours <= 0) {
-      return "Package hours must be a positive whole number.";
+      if (!Number.isInteger(hoursPerDay) || hoursPerDay <= 0) {
+        return "Hours per day must be a positive whole number.";
+      }
+    } else {
+      const totalHours =
+        Number(
+          currentForm.totalHours,
+        );
+
+      if (!Number.isInteger(totalHours) || totalHours <= 0) {
+        return "Package hours must be a positive whole number.";
+      }
     }
 
     const discountPercent = currentForm.discountPercent.trim() === ""
@@ -399,6 +412,12 @@ export default function MeetingRoomPackagesAdmin({
                   form.name.trim(),
 
                 totalHours,
+
+                isSubscription: form.isSubscription,
+
+                hoursPerDay: form.isSubscription
+                  ? Number(form.hoursPerDay)
+                  : undefined,
 
                 discountPercent,
 
@@ -524,6 +543,12 @@ export default function MeetingRoomPackagesAdmin({
                   edit.name.trim(),
 
                 totalHours,
+
+                isSubscription: form.isSubscription,
+
+                hoursPerDay: form.isSubscription
+                  ? Number(form.hoursPerDay)
+                  : undefined,
 
                 discountPercent,
 
@@ -785,19 +810,60 @@ export default function MeetingRoomPackagesAdmin({
               />
             </div>
 
-            <div>
-              <label className="label">{tx("Package hours")}</label>
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3">
               <input
-                className="input"
-                type="number"
-                min={1}
-                step={1}
-                value={form.totalHours}
-                onChange={(event) => updateForm("totalHours", event.target.value)}
-                placeholder={tx("e.g. 6, 12, 25")}
+                type="checkbox"
+                className="mt-1"
+                checked={form.isSubscription}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    isSubscription: event.target.checked,
+                  }))
+                }
                 disabled={saving}
               />
-            </div>
+              <span>
+                <span className="block text-sm font-bold text-slate-800">
+                  {f.en ? "Monthly subscription" : "اشتراك شهري"}
+                </span>
+                <span className="block text-xs text-slate-500 mt-1">
+                  {f.en
+                    ? "The price buys one month from the day it is sold, with these hours each day. Renewing repeats the same terms."
+                    : "السعر بيجيب شهر من يوم البيع، وكل يوم فيه الساعات دي. والتجديد بيكرر نفس الشروط."}
+                </span>
+              </span>
+            </label>
+
+            {form.isSubscription ? (
+              <div>
+                <label className="label">{f.en ? "Hours per day" : "ساعات في اليوم"}</label>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={form.hoursPerDay}
+                  onChange={(event) => updateForm("hoursPerDay", event.target.value)}
+                  placeholder="8"
+                  disabled={saving}
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="label">{tx("Package hours")}</label>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={form.totalHours}
+                  onChange={(event) => updateForm("totalHours", event.target.value)}
+                  placeholder={tx("e.g. 6, 12, 25")}
+                  disabled={saving}
+                />
+              </div>
+            )}
 
             <div>
               <label className="label">

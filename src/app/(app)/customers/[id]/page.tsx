@@ -14,6 +14,10 @@ import {
   meetingRoomReservations,
   users,
 } from "@/db/schema";
+import {
+  formatHoursLabel,
+  pickLocalizedName,
+} from "@/lib/hours-label";
 import { canManage, getCurrentUser } from "@/lib/auth";
 import { getSetting } from "@/lib/settings";
 import { PageBar, Panel, StatStrip } from "../../_components/ui";
@@ -292,11 +296,19 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
       lines.push({
         key: `b${bookingId}-seat`,
         label: roomByBooking.has(bookingId)
-          ? `${f.en ? "Meeting room" : "قاعة الاجتماعات"} · ${
-              roomByBooking.get(bookingId)?.roomName ?? ""
-            } · ${roomByBooking.get(bookingId)?.hours ?? 0} ${
-              f.en ? "hours" : "ساعات"
-            }`
+          ? [
+              f.en ? "Meeting room" : "قاعة الاجتماعات",
+              pickLocalizedName(
+                roomByBooking.get(bookingId)?.roomName,
+                f.en,
+              ),
+              formatHoursLabel(
+                roomByBooking.get(bookingId)?.hours ?? 0,
+                f.en,
+              ),
+            ]
+              .filter(Boolean)
+              .join(" · ")
           : `${tx("جلسة")}${booking?.deskName ? ` · ${booking.deskName}` : ""}`,
         qty: null,
         amount: seat,

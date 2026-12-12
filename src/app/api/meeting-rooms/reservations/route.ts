@@ -1506,6 +1506,15 @@ export async function POST(
             const billedHoursPerOccurrence =
               Math.max(0, durationHours - coveredHoursPerOccurrence);
 
+            /*
+             * A booking is free only when a subscription covered every hour of
+             * it. Any other booking - including every normal package booking -
+             * is priced exactly as before.
+             */
+            const fullyCoveredBySubscription =
+              subscriptionHoursLeft !== null &&
+              billedHoursPerOccurrence === 0;
+
             const finalBilling =
               await calculateMeetingRoomBooking({
                 deskId: lockedRoom.id,
@@ -1516,14 +1525,13 @@ export async function POST(
                     : durationHours,
               });
 
-            const subtotalPerOccurrence =
-              billedHoursPerOccurrence > 0
-                ? Math.round(
-                    Number(
-                      finalBilling.subtotalAmount,
-                    ) * 100,
-                  ) / 100
-                : 0;
+            const subtotalPerOccurrence = fullyCoveredBySubscription
+              ? 0
+              : Math.round(
+                  Number(
+                    finalBilling.subtotalAmount,
+                  ) * 100,
+                ) / 100;
 
             const finalHourlyRate =
               Number(

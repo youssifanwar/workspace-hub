@@ -163,6 +163,8 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
         id: meetingRoomReservations.id,
         bookingId: meetingRoomReservations.bookingId,
         durationHours: meetingRoomReservations.durationHours,
+        packagePurchaseId: meetingRoomReservations.packagePurchaseId,
+        packageHoursUsed: meetingRoomReservations.packageHoursUsed,
         startAt: meetingRoomReservations.startAt,
         endAt: meetingRoomReservations.endAt,
         total: meetingRoomReservations.totalAmount,
@@ -226,6 +228,18 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
 
   // A meeting room session is a customer booking too, so its debt line should
   // read as the room and the hours booked, not as a plain session.
+  // Hours already drawn from each meeting-room package or subscription.
+  const packageHoursUsedById = new Map<number, number>();
+  for (const reservation of reservations) {
+    if (!reservation.packagePurchaseId) continue;
+    if (reservation.status === "cancelled") continue;
+    const used = Number(reservation.packageHoursUsed ?? 0);
+    packageHoursUsedById.set(
+      reservation.packagePurchaseId,
+      round2((packageHoursUsedById.get(reservation.packagePurchaseId) ?? 0) + used),
+    );
+  }
+
   const roomByBooking = new Map<
     number,
     { roomName: string; hours: number }
@@ -659,12 +673,38 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
                       <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>{tx(STATUS_LABEL[p.status] ?? p.status)}</span>
                     </div>
                   ))}
-                  {meetingPkgs.map((p) => (
-                    <div key={`m${p.id}`} className="v2-list-row">
-                      <div><b>{p.packageNameSnapshot}</b><small>{tx("باقة غرف اجتماعات")} · {f.money(Number(p.priceSnapshot))}</small></div>
-                      <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>{tx(STATUS_LABEL[p.status] ?? p.status)}</span>
-                    </div>
-                  ))}
+                  {meetingPkgs.map((p) => {
+                    const usedHours = packageHoursUsedById.get(p.id) ?? 0;
+                    const totalHours = Number(p.totalHoursSnapshot);
+                    const leftHours = Math.max(0, round2(totalHours - usedHours));
+
+                    return (
+                      <div key={`m${p.id}`} className="v2-list-row">
+                        <div>
+                          <b>{pickLocalizedName(p.packageNameSnapshot, f.en)}</b>
+                          {p.isSubscription ? (
+                            <small>
+                              {f.en ? "Monthly subscription" : "اشتراك شهري"} ·{" "}
+                              {p.subscriptionStartsOn ?? "—"} →{" "}
+                              {p.subscriptionEndsOn ?? "—"} ·{" "}
+                              {formatHoursLabel(Number(p.hoursPerDay ?? 0), f.en)}{" "}
+                              {f.en ? "per day" : "كل يوم"} ·{" "}
+                              {f.en
+                                ? `${usedHours} of ${totalHours} hours used, ${leftHours} left`
+                                : `${usedHours} من ${totalHours} ساعة مستخدمة، فاضل ${leftHours}`}{" "}
+                              · {f.money(Number(p.priceSnapshot))}
+                            </small>
+                          ) : (
+                            <small>
+                              {tx("باقة غرف اجتماعات")} ·{" "}
+                              {f.money(Number(p.priceSnapshot))}
+                            </small>
+                          )}
+                        </div>
+                        <span className={`v2-tag ${p.status === "active" ? "green" : "slate"}`}>{tx(STATUS_LABEL[p.status] ?? p.status)}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </Panel>

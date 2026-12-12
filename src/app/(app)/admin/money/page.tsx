@@ -55,8 +55,8 @@ const SOURCE_LABEL: Record<string, string> = {
   deposit: "شحن رصيد",
   refund: "استرجاع رصيد",
   adjustment: "تعديل رصيد",
-  bank_deposit: "إيداع بنك",
-  bank_withdraw: "سحب بنك",
+  bank_deposit: "تحويل للبنك",
+  bank_withdraw: "سحب من البنك",
 };
 
 export default async function MoneyHistoryPage({
@@ -221,8 +221,11 @@ export default async function MoneyHistoryPage({
 
   const rows: Row[] = ((movesRes.rows ?? []) as Array<Record<string, unknown>>).map((r) => {
     const source = String(r.source);
+    // Bank rows read in the bank's direction: money moving into the bank is a
+    // plus, money coming back out is a minus. The drawer figure above never
+    // looks at these rows.
     const kind: Row["kind"] =
-      source === "expense" || source === "bank_deposit"
+      source === "expense" || source === "bank_withdraw"
         ? "out"
         : source === "deposit" || source === "refund" || source === "adjustment"
           ? "account"
@@ -429,8 +432,8 @@ export default async function MoneyHistoryPage({
               <div className="v2-list-row"><div><b>{tx("إيراد الجلسات والكافيه والباقات")}</b></div><b>{f.money(revenue)}</b></div>
               <div className="v2-list-row"><div><b>{tx("شحن أرصدة")}</b><small>{tx("فلوس دخلت كرصيد")}</small></div><b>{f.money(topUps)}</b></div>
               <div className="v2-list-row"><div><b>{tx("مصروفات")}</b></div><b>{f.money(expensesOut)}</b></div>
-              <div className="v2-list-row"><div><b>{tx("إيداع بنك")}</b></div><b>{f.money(bankOut)}</b></div>
-              <div className="v2-list-row"><div><b>{tx("سحب بنك")}</b></div><b>{f.money(bankIn)}</b></div>
+              <div className="v2-list-row"><div><b>{tx("تحويل للبنك")}</b></div><b>{f.money(bankOut)}</b></div>
+              <div className="v2-list-row"><div><b>{tx("سحب من البنك")}</b></div><b>{f.money(bankIn)}</b></div>
               <div className="v2-list-row"><div><b>{tx("تعديلات واسترجاعات")}</b></div><b>{f.money(adjustments)}</b></div>
               <div className="v2-list-row"><div><b>{tx("الكاش اللي المفروض في الدرج")}</b><small>{drawerShift ? `${tx("آخر شيفت")} ${drawerShift} · ${tx("كاش الافتتاح + كاش − مصروفات")}` : tx("كاش − مصروفات")}</small></div><b>{f.money(drawerCash)}</b></div>
             </div>

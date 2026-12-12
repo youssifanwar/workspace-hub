@@ -4,7 +4,6 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   auditLogs,
-  bankTransactions,
   bookings,
   expenses,
   shifts,
@@ -169,14 +168,6 @@ export async function POST(req: Request) {
         .from(expenses)
         .where(eq(expenses.shiftId, openShift.id));
 
-      const [bankRow] = await tx
-        .select({
-          deposits: sql<string>`coalesce(sum(case when ${bankTransactions.type} = 'deposit' then ${bankTransactions.amount} else 0 end), 0)`,
-          withdrawals: sql<string>`coalesce(sum(case when ${bankTransactions.type} = 'withdraw' then ${bankTransactions.amount} else 0 end), 0)`,
-        })
-        .from(bankTransactions)
-        .where(eq(bankTransactions.shiftId, openShift.id));
-
       const openingCashOutgoing = Number(openShift.openingCash ?? 0);
       const extraCash = await getShiftExtraCash(tx, openShift.id);
       const cashSales =
@@ -184,16 +175,14 @@ export async function POST(req: Request) {
         Number(directFnbCashRow?.total ?? 0) +
         extraCash.total;
       const expenseTotal = Number(expensesRow?.total ?? 0);
-      const bankDeposits = Number(bankRow?.deposits ?? 0);
-      const bankWithdrawals = Number(bankRow?.withdrawals ?? 0);
 
+      // Cash drawer only: opening cash + cash takings - cash expenses. Bank
+      // movements are the shop's account and never touch the drawer.
       const expectedCash =
         Math.round(
           (openingCashOutgoing +
             cashSales -
-            expenseTotal -
-            bankDeposits +
-            bankWithdrawals) *
+            expenseTotal) *
             100,
         ) / 100;
 

@@ -463,14 +463,14 @@ export async function POST(
               bankResult[0]?.withdrawals ?? 0,
             );
 
+          // Cash drawer only: opening cash + cash takings - cash expenses.
+          // Bank movements are the shop's account and never touch this.
           const expectedCash =
             Math.round(
               (
                 openingCash +
                 cashSales -
-                expenseTotal -
-                bankDeposits +
-                bankWithdrawals
+                expenseTotal
               ) *
                 100,
             ) /

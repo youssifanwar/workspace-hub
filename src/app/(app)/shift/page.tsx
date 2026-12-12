@@ -364,9 +364,10 @@ export default async function ShiftPage() {
 
   // Cash sales already include direct F&B, package cash payments and manual cash
   // income. Only cash balance top-ups are added separately because they are not
-  // revenue transactions. Non-cash expenses must never reduce the physical drawer.
+  // revenue transactions. Non-cash expenses must never reduce the physical drawer,
+  // and the bank ledger is the shop's account, not the drawer, so it stays out.
   const expectedCashInDrawer = Math.round(
-    (openingCash + cashTotal + extraCash.balanceDeposits - cashExpensesTotal - bankDeposits + bankWithdrawals) * 100,
+    (openingCash + cashTotal + extraCash.balanceDeposits - cashExpensesTotal) * 100,
   ) / 100;
 
   const bookingsCount = Math.max(
@@ -476,16 +477,6 @@ export default async function ShiftPage() {
             <Line
               label={tx("− Cash expenses")}
               value={f.money(cashExpensesTotal)}
-            />
-
-            <Line
-              label={tx("− Deposited to bank")}
-              value={f.money(bankDeposits)}
-            />
-
-            <Line
-              label={tx("+ Withdrawn from bank")}
-              value={f.money(bankWithdrawals)}
             />
           </div>
 

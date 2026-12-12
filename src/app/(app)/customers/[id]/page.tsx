@@ -309,7 +309,11 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
             ]
               .filter(Boolean)
               .join(" · ")
-          : `${tx("جلسة")}${booking?.deskName ? ` · ${booking.deskName}` : ""}`,
+          : `${tx("جلسة")}${
+              booking?.deskName
+                ? ` · ${pickLocalizedName(booking.deskName, f.en)}`
+                : ""
+            }`,
         qty: null,
         amount: seat,
       });
@@ -590,7 +594,9 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
                             {row.bookingId ? (
                               <Link href={`/bookings/${row.bookingId}`} style={{ color: "inherit" }}>
                                 {tx("جلسة")} #{row.bookingId}
-                                {booking?.deskName ? ` · ${booking.deskName}` : ""}
+                                {booking?.deskName
+                                  ? ` · ${pickLocalizedName(booking.deskName, f.en)}`
+                                  : ""}
                               </Link>
                             ) : null}
                             {row.note ? <div style={{ fontSize: 11, opacity: 0.8 }}>{prettyNote(row.note, f.en)}</div> : null}
@@ -687,7 +693,11 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
                       return (
                         <tr key={v.id}>
                           <td className="muted">{v.checkedInAt ? f.date(v.checkedInAt, tz) : "—"}</td>
-                          <td>{v.deskName ?? tx("مساحة مفتوحة")}</td>
+                          <td>
+                            {v.deskName
+                              ? pickLocalizedName(v.deskName, f.en)
+                              : tx("مساحة مفتوحة")}
+                          </td>
                           <td>{v.checkedInAt ? f.duration(v.checkedInAt, v.checkedOutAt) : "—"}</td>
                           <td className="num">{f.money(Number(v.seatCharge ?? 0))}</td>
                           <td className="num">{f.money(Number(v.ordersTotal ?? 0))}</td>

@@ -1618,7 +1618,10 @@ export async function POST(
               const googleEvent =
                 createdGoogleEvents[index];
 
-              if (!googleEvent) {
+              if (
+                !googleEvent &&
+                GOOGLE_CALENDAR_ENABLED
+              ) {
                 throw new Error(
                   "Missing Google Calendar event for one of the reservations.",
                 );
@@ -1703,7 +1706,8 @@ export async function POST(
                         : null,
 
                     googleEventId:
-                      googleEvent.eventId,
+                      googleEvent?.eventId ??
+                      null,
 
                     status:
                       "confirmed",

@@ -1311,8 +1311,7 @@ export async function POST(
                   recurrenceCount:
                     null,
                   googleEventId:
-                    createdGoogleEvents[0]
-                      .eventId,
+                    createdGoogleEvents[0]?.eventId ?? null,
                   status:
                     "active",
                   notes:
@@ -1440,8 +1439,7 @@ export async function POST(
                   totalAmount:
                     finalTotal.toFixed(2),
                   googleEventId:
-                    createdGoogleEvents[0]
-                      .eventId,
+                    createdGoogleEvents[0]?.eventId ?? null,
                 },
               });
 
@@ -1488,8 +1486,7 @@ export async function POST(
             endAt:
               result.reservation.endAt.toISOString(),
             googleEventId:
-              createdGoogleEvents[0]
-                .eventId,
+              createdGoogleEvents[0]?.eventId ?? null,
           },
           booking: {
             id:

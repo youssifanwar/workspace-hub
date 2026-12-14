@@ -44,6 +44,21 @@ const GOOGLE_CALENDAR_SCOPE =
   "https://www.googleapis.com/auth/calendar";
 
 /* -------------------------------------------------------------------------- */
+/* FEATURE SWITCH                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Google Calendar is switched off. Meeting-room availability and reservations
+ * are kept in the app's own calendar, and nothing in this module talks to
+ * Google.
+ *
+ * Every function below that would reach Google returns early while this is
+ * false, so no booking path waits on Google or fails because of it. Set this
+ * back to true to bring the integration back.
+ */
+export const GOOGLE_CALENDAR_ENABLED = false;
+
+/* -------------------------------------------------------------------------- */
 /* TYPES                                                                      */
 /* -------------------------------------------------------------------------- */
 
@@ -568,6 +583,10 @@ async function clearWebGoogleToken() {
 }
 
 export async function disconnectGoogleCalendar() {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return;
+  }
+
   if (isWebRuntime()) {
     await clearWebGoogleToken();
     return;
@@ -650,6 +669,10 @@ function isInvalidGrantError(
 /* -------------------------------------------------------------------------- */
 
 export async function getAuthenticatedClient() {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return null;
+  }
+
   const token =
     isWebRuntime()
       ? await loadWebGoogleToken()
@@ -720,6 +743,13 @@ export async function getAuthenticatedClient() {
 /* -------------------------------------------------------------------------- */
 
 export async function getGoogleCalendarStatus() {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return {
+      connected: false,
+      email: null,
+    };
+  }
+
   const client =
     await getAuthenticatedClient();
 
@@ -850,6 +880,12 @@ function cleanupOAuthServer(
 /* -------------------------------------------------------------------------- */
 
 export async function startGoogleAuthorization(): Promise<GoogleAuthorizationResult> {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    throw new Error(
+      "Google Calendar is turned off.",
+    );
+  }
+
   /*
    * Hosted web flow:
    * - No local server.
@@ -1225,6 +1261,10 @@ export async function startGoogleAuthorization(): Promise<GoogleAuthorizationRes
 export async function finishGoogleWebAuthorization(
   code: string,
 ): Promise<void> {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return;
+  }
+
   if (!isWebRuntime()) {
     throw new Error(
       "Web Google OAuth callback is only available in a hosted web runtime.",
@@ -1290,6 +1330,10 @@ export async function getCalendarBusyPeriods(
   timeMin: string,
   timeMax: string,
 ): Promise<BusyPeriod[]> {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return [];
+  }
+
   if (
     !calendarId ||
     !timeMin ||
@@ -1417,6 +1461,13 @@ export async function createGoogleCalendarEvent(
     recurrenceCount?: number;
   },
 ) {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return {
+      id: null,
+      htmlLink: null,
+    };
+  }
+
   if (!calendarId) {
     throw new Error(
       "calendarId is required.",
@@ -1605,6 +1656,19 @@ export async function updateGoogleCalendarEvent(
   htmlLink: string | null;
   previous: GoogleCalendarEventSnapshot;
 }> {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return {
+      id: null,
+      htmlLink: null,
+      previous: {
+        summary: input.summary,
+        description: input.description,
+        start: input.start,
+        end: input.end,
+      },
+    };
+  }
+
   if (!calendarId) {
     throw new Error(
       "calendarId is required.",
@@ -1762,6 +1826,10 @@ export async function deleteGoogleCalendarEvent(
   calendarId: string,
   eventId: string,
 ) {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return;
+  }
+
   if (!calendarId) {
     throw new Error(
       "calendarId is required.",

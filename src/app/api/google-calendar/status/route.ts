@@ -6,6 +6,7 @@ import {
 } from "@/lib/auth";
 
 import {
+  GOOGLE_CALENDAR_ENABLED,
   getGoogleCalendarStatus,
 } from "@/lib/google-calendar";
 
@@ -13,6 +14,22 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET() {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return NextResponse.json(
+      {
+        enabled: false,
+        connected: false,
+        email: null,
+      },
+      {
+        status: 200,
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  }
+
   try {
     // ---------------------------------------------------------------------------
     // AUTHENTICATION

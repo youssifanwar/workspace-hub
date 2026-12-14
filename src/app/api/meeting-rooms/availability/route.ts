@@ -21,10 +21,6 @@ import {
 } from "@/lib/auth";
 
 import {
-  getCalendarBusyPeriods,
-} from "@/lib/google-calendar";
-
-import {
   buildOccurrenceDates,
   parseRecurrence,
 } from "@/lib/meeting-recurrence";
@@ -438,19 +434,6 @@ export async function GET(
         )
         .limit(1);
 
-    if (!mapping) {
-      return NextResponse.json(
-        {
-          available: false,
-          error:
-            "This meeting room is not linked to Google Calendar yet.",
-        },
-        {
-          status: 400,
-        },
-      );
-    }
-
     /* -----------------------------------------------------------------------
      * INTERNAL DATABASE CONFLICT CHECK
      *
@@ -540,73 +523,6 @@ export async function GET(
     }
 
     /* -----------------------------------------------------------------------
-     * GOOGLE CALENDAR CONFLICT CHECK
-     * --------------------------------------------------------------------- */
-
-    for (
-      const occurrence of occurrences
-    ) {
-      let busy;
-
-      try {
-        busy =
-          await getCalendarBusyPeriods(
-            mapping.calendarId,
-            occurrence.start.toISOString(),
-            occurrence.end.toISOString(),
-          );
-      } catch (googleError) {
-        console.error(
-          "Google Calendar availability check failed:",
-          googleError,
-        );
-
-        return NextResponse.json(
-          {
-            available: false,
-            error:
-              "Could not verify Google Calendar availability. The reservation was not approved.",
-          },
-          {
-            status: 502,
-          },
-        );
-      }
-
-      if (busy.length > 0) {
-        return NextResponse.json(
-          {
-            available: false,
-
-            reason:
-              "google_conflict",
-
-            message:
-              "The meeting room is already busy in Google Calendar for one of the requested times.",
-
-            room: {
-              id: room.id,
-              name: room.name,
-              capacity:
-                room.capacity,
-            },
-
-            conflictingStart:
-              occurrence.start.toISOString(),
-
-            conflictingEnd:
-              occurrence.end.toISOString(),
-
-            busy,
-          },
-          {
-            status: 409,
-          },
-        );
-      }
-    }
-
-    /* -----------------------------------------------------------------------
      * AVAILABLE
      * --------------------------------------------------------------------- */
 
@@ -624,10 +540,10 @@ export async function GET(
 
       calendar: {
         calendarId:
-          mapping.calendarId,
+          mapping?.calendarId ?? null,
 
         calendarName:
-          mapping.calendarName ?? null,
+          mapping?.calendarName ?? null,
       },
 
       durationHours,

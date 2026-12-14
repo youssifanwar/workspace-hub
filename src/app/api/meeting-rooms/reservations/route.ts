@@ -164,12 +164,18 @@ async function findInternalConflict(
 }
 
 async function checkGoogleAvailability(
-  calendarId: string,
+  calendarId: string | null,
   occurrences: Array<{
     start: Date;
     end: Date;
   }>,
 ) {
+  if (!calendarId) {
+    return {
+      available: true,
+    };
+  }
+
   for (const occurrence of occurrences) {
     const busy = await getCalendarBusyPeriods(
       calendarId,
@@ -793,18 +799,6 @@ export async function POST(
       )
       .limit(1);
 
-    if (!mapping) {
-      return NextResponse.json(
-        {
-          error:
-            "This meeting room is not linked to Google Calendar yet.",
-        },
-        {
-          status: 400,
-        },
-      );
-    }
-
     // ---------------------------------------------------------------------------
     // EARLY INTERNAL CONFLICT CHECK
     // ---------------------------------------------------------------------------
@@ -842,7 +836,7 @@ export async function POST(
     try {
       const googleAvailability =
         await checkGoogleAvailability(
-          mapping.calendarId,
+          mapping?.calendarId ?? null,
           occurrences,
         );
 
@@ -959,7 +953,7 @@ export async function POST(
       try {
         const result =
           await createGoogleCalendarEvent(
-            mapping.calendarId,
+            mapping?.calendarId ?? "",
             {
               summary:
                 `Meeting Room - ${room.name}`,
@@ -998,7 +992,7 @@ export async function POST(
         if (result.id) {
           createdGoogleEvents.push({
             calendarId:
-              mapping.calendarId,
+              mapping?.calendarId ?? "",
             eventId: result.id,
           });
         }
@@ -2039,10 +2033,10 @@ export async function POST(
 
           calendar: {
             calendarId:
-              mapping.calendarId,
+              mapping?.calendarId ?? null,
 
             calendarName:
-              mapping.calendarName ??
+              mapping?.calendarName ??
               null,
           },
 

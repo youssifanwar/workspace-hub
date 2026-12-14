@@ -474,22 +474,13 @@ export async function POST(
         )
         .limit(1);
 
-    if (!mapping) {
-      return NextResponse.json(
-        {
-          error:
-            "This meeting room is not linked to Google Calendar yet.",
-        },
-        { status: 400 },
-      );
-    }
-
-    const googleBusy =
-      await getCalendarBusyPeriods(
-        mapping.calendarId,
-        startAt.toISOString(),
-        endAt.toISOString(),
-      );
+    const googleBusy = mapping?.calendarId
+      ? await getCalendarBusyPeriods(
+          mapping.calendarId,
+          startAt.toISOString(),
+          endAt.toISOString(),
+        )
+      : [];
 
     if (
       googleBusy.length > 0
@@ -714,7 +705,7 @@ export async function POST(
     try {
       const googleResult =
         await createGoogleCalendarEvent(
-          mapping.calendarId,
+          mapping?.calendarId ?? "",
           {
             summary:
               `Meeting Room - ${room.name} — Walk-in`,
@@ -748,7 +739,7 @@ export async function POST(
       if (googleResult.id) {
         createdGoogleEvents.push({
           calendarId:
-            mapping.calendarId,
+            mapping?.calendarId ?? "",
           eventId:
             googleResult.id,
         });
@@ -1532,9 +1523,9 @@ export async function POST(
           },
           calendar: {
             calendarId:
-              mapping.calendarId,
+              mapping?.calendarId ?? null,
             calendarName:
-              mapping.calendarName ??
+              mapping?.calendarName ??
               null,
           },
         },

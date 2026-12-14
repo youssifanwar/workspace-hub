@@ -31,7 +31,6 @@ import MeetingRoomPackagesAdmin from "./MeetingRoomPackagesAdmin";
 import CustomerSessionPricingAdmin from "./CustomerSessionPricingAdmin";
 import PrintingSettings from "./PrintingSettings";
 import QrUrlSettings from "./QrUrlSettings";
-import GoogleCalendarSettings from "./GoogleCalendarSettings";
 import { getLang } from "@/lib/i18n";
 import { makeFmt } from "@/lib/i18n-shared";
 
@@ -202,12 +201,6 @@ export default async function SettingsPage() {
       });
     }
     sections.push(
-      {
-        id: "calendar",
-        title: tx("📅 Google Calendar"),
-        desc: tx("Connect the workspace Google account to manage meeting-room availability and reservations."),
-        body: <GoogleCalendarSettings />,
-      },
       {
         id: "printing",
         title: tx("🖨️ Printing & QR ordering"),

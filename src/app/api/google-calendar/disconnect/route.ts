@@ -6,6 +6,7 @@ import {
 } from "@/lib/auth";
 
 import {
+  GOOGLE_CALENDAR_ENABLED,
   disconnectGoogleCalendar,
 } from "@/lib/google-calendar";
 
@@ -13,6 +14,24 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function POST() {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return NextResponse.json(
+      {
+        ok: false,
+        enabled: false,
+        error:
+          "Google Calendar is turned off. Meeting-room bookings are kept in the app's own calendar.",
+      },
+      {
+        status: 410,
+        headers: {
+          "Cache-Control":
+            "no-store",
+        },
+      },
+    );
+  }
+
   try {
     const user =
       await getCurrentUser();

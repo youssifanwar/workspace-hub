@@ -7,12 +7,20 @@ import {
 } from "@/lib/auth";
 
 import {
+  GOOGLE_CALENDAR_ENABLED,
   finishGoogleWebAuthorization,
   startGoogleAuthorization,
 } from "@/lib/google-calendar";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+const DISABLED_RESPONSE = {
+  ok: false,
+  enabled: false,
+  error:
+    "Google Calendar is turned off. Meeting-room bookings are kept in the app's own calendar.",
+};
 
 const STATE_COOKIE =
   "wsh_google_calendar_oauth_state";
@@ -31,6 +39,19 @@ function cookieOptions() {
 }
 
 export async function POST() {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return NextResponse.json(
+      DISABLED_RESPONSE,
+      {
+        status: 410,
+        headers: {
+          "Cache-Control":
+            "no-store",
+        },
+      },
+    );
+  }
+
   try {
     const user =
       await getCurrentUser();
@@ -132,6 +153,19 @@ export async function POST() {
 export async function GET(
   request: Request,
 ) {
+  if (!GOOGLE_CALENDAR_ENABLED) {
+    return NextResponse.json(
+      DISABLED_RESPONSE,
+      {
+        status: 410,
+        headers: {
+          "Cache-Control":
+            "no-store",
+        },
+      },
+    );
+  }
+
   try {
     const user =
       await getCurrentUser();

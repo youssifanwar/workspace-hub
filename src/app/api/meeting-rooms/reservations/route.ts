@@ -30,6 +30,7 @@ import {
 } from "@/lib/meeting-room-billing";
 
 import {
+  GOOGLE_CALENDAR_ENABLED,
   createGoogleCalendarEvent,
   deleteGoogleCalendarEvent,
   getCalendarBusyPeriods,
@@ -988,17 +989,19 @@ export async function POST(
             },
           );
 
-        if (!result.id) {
+        if (GOOGLE_CALENDAR_ENABLED && !result.id) {
           throw new Error(
             "Google Calendar created the event but did not return an event ID.",
           );
         }
 
-        createdGoogleEvents.push({
-          calendarId:
-            mapping.calendarId,
-          eventId: result.id,
-        });
+        if (result.id) {
+          createdGoogleEvents.push({
+            calendarId:
+              mapping.calendarId,
+            eventId: result.id,
+          });
+        }
       } catch (error) {
         console.error(
           "[Meeting Room] Google Calendar reservation failed:",

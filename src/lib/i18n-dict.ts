@@ -1,5 +1,6 @@
 // Generated page-content strings. EN_EXTRA: Arabic -> English. AR_EXTRA: English -> Arabic.
 export const EN_EXTRA: Record<string, string> = {
+ "سجل الشيفت": "Shift log",
  "النهارده": "Today",
  "صباح الخير": "Good morning",
  "مساء الخير": "Good evening",

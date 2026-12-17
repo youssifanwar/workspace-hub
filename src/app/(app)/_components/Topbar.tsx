@@ -9,6 +9,7 @@ import { tr, type Lang } from "@/lib/i18n-shared";
 
 const PAGE_LABELS: Array<[string, string]> = [
   ["/dashboard", "لوحة التحكم"],
+  ["/admin/shift-log", "سجل الشيفت"],
   ["/admin", "لوحة المالك"],
   ["/shift", "إدارة الشيفت"],
   ["/bookings", "الجلسات والحجوزات"],

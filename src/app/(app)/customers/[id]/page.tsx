@@ -18,7 +18,7 @@ import {
   formatHoursLabel,
   pickLocalizedName,
 } from "@/lib/hours-label";
-import { canManage, getCurrentUser } from "@/lib/auth";
+import { canManage, getCurrentUser, isOwner } from "@/lib/auth";
 import { getSetting } from "@/lib/settings";
 import { PageBar, Panel, StatStrip } from "../../_components/ui";
 import CustomerEditButton from "../CustomerEditButton";
@@ -483,6 +483,11 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
             </div>
             {customer.notes ? <div className="v2-note">📝 {customer.notes}</div> : null}
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
+              {isOwner(user) && (
+                <Link href={`/customers/${customer.id}/history`} className="btn btn-ghost">
+                  {f.en ? "Customer history" : "سجل العميل"}
+                </Link>
+              )}
               <CustomerEditButton currency={currency} customer={{ id: customer.id, name: customer.name, phone: customer.phone, email: customer.email, notes: customer.notes }} />
             </div>
           </Panel>

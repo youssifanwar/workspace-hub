@@ -185,7 +185,19 @@ export default async function CustomerProfilePage({ params }: { params: Promise<
       .orderBy(desc(customerSubscriptions.purchasedAt)),
 
     db
-      .select()
+      // On older installations the monthly room-subscription columns may be absent.
+      // Read optional JSON keys without suppressing unrelated database errors.
+      .select({
+        id: customerMeetingRoomPackages.id,
+        packageNameSnapshot: customerMeetingRoomPackages.packageNameSnapshot,
+        priceSnapshot: customerMeetingRoomPackages.priceSnapshot,
+        totalHoursSnapshot: customerMeetingRoomPackages.totalHoursSnapshot,
+        status: customerMeetingRoomPackages.status,
+        isSubscription: sql<boolean>`coalesce((to_jsonb(${customerMeetingRoomPackages}) ->> 'is_subscription')::boolean, false)`,
+        hoursPerDay: sql<string | null>`to_jsonb(${customerMeetingRoomPackages}) ->> 'hours_per_day'`,
+        subscriptionStartsOn: sql<string | null>`to_jsonb(${customerMeetingRoomPackages}) ->> 'subscription_starts_on'`,
+        subscriptionEndsOn: sql<string | null>`to_jsonb(${customerMeetingRoomPackages}) ->> 'subscription_ends_on'`,
+      })
       .from(customerMeetingRoomPackages)
       .where(eq(customerMeetingRoomPackages.customerId, customerId))
       .orderBy(desc(customerMeetingRoomPackages.purchasedAt)),

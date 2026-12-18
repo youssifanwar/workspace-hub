@@ -27,6 +27,10 @@ type Move = {
   amount: number;
   staff: string | null;
   shift_id: number | null;
+  /** Desk or room name, for a session movement. */
+  place: string | null;
+  /** Booked minutes, so the row can be matched against the accounts. */
+  duration_minutes: number | null;
 };
 
 function num(v: unknown): number {
@@ -56,22 +60,34 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
   const [movesRes, shiftRows, sessionRows, handoverRows, openShiftRows, userRows] = await Promise.all([
     db.execute(sql`
       select * from (
-        select b.checked_out_at as at, 'in' as kind, 'جلسة عميل' as source, c.name as detail,
-               b.payment_method::text as method, b.total::numeric as amount, u.full_name as staff, b.shift_id
+        select b.checked_out_at as at, 'in' as kind,
+               case
+                 when exists (select 1 from meeting_room_reservations r where r.booking_id = b.id)
+                   or coalesce(d.type::text, '') = 'meeting_room' then 'قاعة اجتماعات'
+                 when b.subscription_id is not null or coalesce(b.subscription_hours_used, 0) > 0 then 'جلسة من باقة'
+                 when coalesce(b.billing_note, '') ilike '%Day Pass%' then 'داي باس'
+                 else 'جلسة مساحة'
+               end as source,
+               c.name as detail,
+               b.payment_method::text as method, b.total::numeric as amount, u.full_name as staff, b.shift_id,
+               d.name as place,
+               case when b.checked_in_at is not null
+                    then round(extract(epoch from (b.checked_out_at - b.checked_in_at)) / 60)::int end as duration_minutes
           from bookings b join customers c on c.id = b.customer_id left join users u on u.id = b.user_id
+          left join desks d on d.id = b.desk_id
           where b.status = 'closed' and b.checked_out_at >= ${from}
         union all
-        select s.created_at, 'in', 'بيع مباشر', s.note, s.payment_method::text, s.total, u.full_name, s.shift_id
+        select s.created_at, 'in', 'بيع مباشر', s.note, s.payment_method::text, s.total, u.full_name, s.shift_id, null::text, null::int
           from fnb_sales s left join users u on u.id = s.user_id where s.created_at >= ${from}
         union all
-        select m.created_at, 'in', 'إيراد يدوي', coalesce(m.category, '') || coalesce(' · ' || m.note, ''), m.payment_method::text, m.amount, u.full_name, m.shift_id
+        select m.created_at, 'in', 'إيراد يدوي', coalesce(m.category, '') || coalesce(' · ' || m.note, ''), m.payment_method::text, m.amount, u.full_name, m.shift_id, null::text, null::int
           from manual_incomes m left join users u on u.id = m.user_id where m.created_at >= ${from}
         union all
-        select p.purchased_at, 'in', 'باقة', p.package_name_snapshot, p.payment_method::text, p.price_snapshot, u.full_name, p.shift_id
+        select p.purchased_at, 'in', 'باقة', p.package_name_snapshot, p.payment_method::text, p.price_snapshot, u.full_name, p.shift_id, null::text, null::int
           from customer_subscriptions p left join users u on u.id = p.created_by_user_id
           where p.status <> 'cancelled' and p.purchased_at >= ${from}
         union all
-        select e.created_at, 'out', 'مصروف', coalesce(e.category, '') || coalesce(' · ' || e.note, ''), e.payment_method::text, e.amount, u.full_name, e.shift_id
+        select e.created_at, 'out', 'مصروف', coalesce(e.category, '') || coalesce(' · ' || e.note, ''), e.payment_method::text, e.amount, u.full_name, e.shift_id, null::text, null::int
           from expenses e left join users u on u.id = e.user_id where e.created_at >= ${from}
       ) t where at is not null order by at desc limit 60
     `),
@@ -135,6 +151,8 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
       amount: num(row.amount),
       staff: (row.staff as string | null) ?? null,
       shift_id: row.shift_id == null ? null : Number(row.shift_id),
+      place: (row.place as string | null) ?? null,
+      duration_minutes: row.duration_minutes == null ? null : Number(row.duration_minutes),
     } satisfies Move;
   });
 
@@ -164,6 +182,21 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
     });
   }
   const handoversInRange = handoverRows.filter((h) => h.createdAt >= from);
+
+  // A closed booking can be a desk session, a meeting room, a day pass or hours
+  // off a package. The owner reconciles the drawer against this table, so the
+  // row carries the place and the booked minutes next to the customer.
+  const durationText = (minutes: number) => {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    if (f.en) return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    return h > 0 ? `${h} س ${m} د` : `${m} د`;
+  };
+  const moveDetail = (m: Move) => {
+    const parts = [m.detail, m.place, m.duration_minutes == null ? null : durationText(m.duration_minutes)]
+      .filter((part): part is string => Boolean(part && part.trim()));
+    return parts.length > 0 ? parts.join(" · ") : "—";
+  };
 
   const roleLabel: Record<string, string> = { admin: tx("مالك"), manager: tx("مدير"), employee: tx("موظف") };
 
@@ -258,7 +291,7 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
                     <tr key={i}>
                       <td className="x-num" style={{ whiteSpace: "nowrap" }}>{f.date(m.at, tz)} · {f.time(m.at, tz)}</td>
                       <td><span className={`x-pill ${m.kind === "in" ? "green" : "red"}`}>{tx(m.source)}</span></td>
-                      <td className="truncate" style={{ maxWidth: 200 }}>{m.detail || "—"}</td>
+                      <td className="truncate" style={{ maxWidth: 240 }}>{moveDetail(m)}</td>
                       <td>{f.pay(m.method)}</td>
                       <td>{m.staff ?? "—"}{m.shift_id ? <span className="x-row-sub x-num"> · {tx("ش")}#{m.shift_id}</span> : null}</td>
                       <td className={`x-num ${m.kind === "in" ? "x-in" : "x-out"}`} dir="ltr" style={{ textAlign: "start" }}>{m.kind === "in" ? "+" : "−"}{f.number(m.amount)}</td>

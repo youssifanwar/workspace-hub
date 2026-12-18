@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { sql } from "drizzle-orm";
@@ -37,6 +38,24 @@ type Row = {
   credit_used: number;
   on_account: number;
   kind: "in" | "out" | "account";
+  /** For a session row: what the booking actually was. Null on other rows. */
+  booking_kind: "desk" | "room" | "day_pass" | "package" | null;
+  /** Where it happened (desk or room name), for session rows. */
+  place: string | null;
+  /** Booked minutes for a session row, so it can be matched to the accounts. */
+  duration_minutes: number | null;
+  /** The rest of what the booking was paid with, session rows only. */
+  checked_in_at: string | null;
+  checked_out_at: string | null;
+  seat_charge: number | null;
+  orders_total: number | null;
+  discount_amount: number | null;
+  paid_amount: number | null;
+  change_amount: number | null;
+  package_hours: number | null;
+  opened_by: string | null;
+  items: Array<{ at: string; name: string; qty: number; unit: number; src: string }>;
+  tickets: Array<{ at: string; no: string; status: string; src: string }>;
 };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -45,6 +64,16 @@ function num(v: unknown): number {
   const n = typeof v === "number" ? v : Number.parseFloat(String(v ?? "0"));
   return Number.isFinite(n) ? n : 0;
 }
+
+// A closed booking is not always "a customer session": it can be a desk
+// session, a meeting room, a day pass or hours taken from a package. The owner
+// reconciles the drawer against this table, so the row has to say which.
+const SESSION_KIND_LABEL: Record<string, string> = {
+  desk: "جلسة مساحة",
+  room: "قاعة اجتماعات",
+  day_pass: "داي باس",
+  package: "جلسة من باقة",
+};
 
 const SOURCE_LABEL: Record<string, string> = {
   session: "جلسة عميل",
@@ -85,7 +114,44 @@ export default async function MoneyHistoryPage({
 
   const [movesRes, daysRes, shiftRes] = await Promise.all([
     db.execute(sql`
-      select * from (
+      select t.*,
+             case
+               when t.source = 'session' then
+                 case
+                   when exists (select 1 from meeting_room_reservations r where r.booking_id = t.booking_id)
+                     or coalesce(dk.type::text, '') = 'meeting_room' then 'room'
+                   when bk.subscription_id is not null or coalesce(bk.subscription_hours_used, 0) > 0 then 'package'
+                   when coalesce(bk.billing_note, '') ilike '%Day Pass%' then 'day_pass'
+                   else 'desk'
+                 end
+             end as booking_kind,
+             dk.name as place,
+             case
+               when bk.checked_in_at is not null and bk.checked_out_at is not null
+                 then round(extract(epoch from (bk.checked_out_at - bk.checked_in_at)) / 60)::int
+             end as duration_minutes,
+             case when t.source = 'session' then bk.checked_in_at end as checked_in_at,
+             case when t.source = 'session' then bk.checked_out_at end as checked_out_at,
+             case when t.source = 'session' then bk.seat_charge::numeric end as seat_charge,
+             case when t.source = 'session' then bk.orders_total::numeric end as orders_total,
+             case when t.source = 'session' then bk.discount::numeric end as discount_amount,
+             case when t.source = 'session' then bk.paid_amount::numeric end as paid_amount,
+             case when t.source = 'session' then bk.change_amount::numeric end as change_amount,
+             case when t.source = 'session' then bk.subscription_hours_used end as package_hours,
+             case when t.source = 'session' then ou.full_name end as opened_by,
+             case when t.source = 'session' then (
+               select coalesce(json_agg(json_build_object(
+                        'at', i.created_at, 'name', i.name_snapshot, 'qty', i.quantity,
+                        'unit', i.unit_price, 'src', i.source::text) order by i.created_at), '[]'::json)
+                 from booking_items i where i.booking_id = bk.id
+             ) end as items,
+             case when t.source = 'session' then (
+               select coalesce(json_agg(json_build_object(
+                        'at', tk.created_at, 'no', tk.ticket_number,
+                        'status', tk.status::text, 'src', tk.source::text) order by tk.created_at), '[]'::json)
+                 from order_tickets tk where tk.booking_id = bk.id
+             ) end as tickets
+      from (
         select
           b.checked_out_at as at,
           'session' as source,
@@ -167,8 +233,11 @@ export default async function MoneyHistoryPage({
         from bank_transactions bt left join users u on u.id = bt.user_id
         where (bt.created_at at time zone ${tz})::date = ${selected}::date
       ) t
-      where at is not null
-      order by at desc
+      left join bookings bk on bk.id = t.booking_id
+      left join desks dk on dk.id = bk.desk_id
+      left join users ou on ou.id = bk.user_id
+      where t.at is not null
+      order by t.at desc
       limit 500
     `),
 
@@ -242,6 +311,20 @@ export default async function MoneyHistoryPage({
       credit_used: num(r.credit_used),
       on_account: num(r.on_account),
       kind,
+      booking_kind: (r.booking_kind as Row["booking_kind"]) ?? null,
+      place: (r.place as string | null) ?? null,
+      duration_minutes: r.duration_minutes == null ? null : Number(r.duration_minutes),
+      checked_in_at: r.checked_in_at ? new Date(String(r.checked_in_at)).toISOString() : null,
+      checked_out_at: r.checked_out_at ? new Date(String(r.checked_out_at)).toISOString() : null,
+      seat_charge: r.seat_charge == null ? null : num(r.seat_charge),
+      orders_total: r.orders_total == null ? null : num(r.orders_total),
+      discount_amount: r.discount_amount == null ? null : num(r.discount_amount),
+      paid_amount: r.paid_amount == null ? null : num(r.paid_amount),
+      change_amount: r.change_amount == null ? null : num(r.change_amount),
+      package_hours: r.package_hours == null ? null : num(r.package_hours),
+      opened_by: (r.opened_by as string | null) ?? null,
+      items: Array.isArray(r.items) ? (r.items as Row["items"]) : [],
+      tickets: Array.isArray(r.tickets) ? (r.tickets as Row["tickets"]) : [],
     };
   });
 
@@ -337,6 +420,99 @@ export default async function MoneyHistoryPage({
 
   const timeOf = (iso: string) => f.time(new Date(iso), tz);
 
+  // How long the booking actually ran, so a session row can be matched against
+  // the accounts without opening every session.
+  const durationText = (minutes: number) => {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    if (f.en) return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    return h > 0 ? `${h} س ${m} د` : `${m} د`;
+  };
+
+  // "محمد سيد · مكتب 1 · 3 س 35 د" on a session row; the stored detail otherwise.
+  const detailText = (row: Row) => {
+    if (row.source !== "session") return row.detail || "—";
+    const parts = [
+      row.detail,
+      row.place,
+      row.duration_minutes == null ? null : durationText(row.duration_minutes),
+    ].filter((part): part is string => Boolean(part && part.trim()));
+    return parts.length > 0 ? parts.join(" · ") : "—";
+  };
+
+  // Bilingual labels for the breakdown, so the row reads the same in both
+  // languages without waiting on the shared dictionary.
+  const t2 = (ar: string, en: string) => (f.en ? en : ar);
+  const chip = (label: string, value: string, tone?: "discount") => (
+    <span
+      key={`${label}-${value}`}
+      style={{
+        display: "inline-flex",
+        gap: 6,
+        alignItems: "baseline",
+        background: tone === "discount" ? "#f9e7ca" : "#f4eee8",
+        color: tone === "discount" ? "#633b05" : "#4f382c",
+        borderRadius: 6,
+        padding: "2px 8px",
+        fontSize: 12,
+        whiteSpace: "nowrap",
+      }}
+    >
+      <span style={{ opacity: 0.75 }}>{label}</span>
+      <strong>{value}</strong>
+    </span>
+  );
+  const orderStatus = (status: string) =>
+    f.en
+      ? ({ pending: "waiting", printed: "printed", served: "served", cancelled: "cancelled" } as Record<string, string>)[status] ?? status
+      : ({ pending: "في الانتظار", printed: "اتطبع", served: "اتقدم", cancelled: "ملغي" } as Record<string, string>)[status] ?? status;
+
+  /**
+   * Everything that made up a session's money, in one block, so the owner can
+   * reconcile the row without opening the session: when it ran and for how
+   * long, the seat charge, the cafe items with the time each was ordered, the
+   * discount, what was paid and the change, package hours, and who opened it.
+   */
+  const sessionBreakdown = (row: Row) => (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, paddingBottom: 10, maxWidth: 900 }}>
+      {row.checked_in_at ? chip(t2("من", "In"), timeOf(row.checked_in_at)) : null}
+      {row.checked_out_at ? chip(t2("لـ", "Out"), timeOf(row.checked_out_at)) : null}
+      {row.duration_minutes != null ? chip(t2("المدة", "Duration"), durationText(row.duration_minutes)) : null}
+      {row.seat_charge != null && row.seat_charge > 0 ? chip(t2("جلوس", "Seat"), f.money(row.seat_charge)) : null}
+      {row.orders_total != null && row.orders_total > 0 ? chip(t2("كافيه", "Café"), f.money(row.orders_total)) : null}
+      {row.discount_amount != null && row.discount_amount > 0 ? chip(t2("خصم", "Discount"), f.money(row.discount_amount), "discount") : null}
+      {chip(t2("الإجمالي", "Total"), f.money(row.amount))}
+      {row.paid_amount != null ? chip(t2("مدفوع", "Paid"), f.money(row.paid_amount)) : null}
+      {row.change_amount != null && row.change_amount > 0 ? chip(t2("الباقي", "Change"), f.money(row.change_amount)) : null}
+      {row.package_hours != null && row.package_hours > 0
+        ? chip(t2("من الباقة", "From package"), `${f.number(row.package_hours)} ${t2("ساعة", "h")}`)
+        : null}
+      {row.opened_by ? chip(t2("فتحها", "Opened by"), row.opened_by) : null}
+      {row.items.length > 0 ? (
+        <div style={{ width: "100%", fontSize: 12, color: "#4f382c", marginTop: 2 }}>
+          <span style={{ opacity: 0.7 }}>{t2("الكافيه:", "Café items:")}</span>{" "}
+          {row.items.map((item, i) => (
+            <span key={`${item.at}-${i}`}>
+              {i > 0 ? " · " : ""}
+              {timeOf(item.at)} {item.name} ×{item.qty} ({f.number(Number(item.unit))})
+              {item.src === "qr" ? ` ${t2("من الـ QR", "via QR")}` : ""}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {row.tickets.length > 0 ? (
+        <div style={{ width: "100%", fontSize: 12, color: "#4f382c" }}>
+          <span style={{ opacity: 0.7 }}>{t2("طلبات:", "Orders:")}</span>{" "}
+          {row.tickets.map((ticket, i) => (
+            <span key={`${ticket.at}-${i}`}>
+              {i > 0 ? " · " : ""}#{ticket.no} {timeOf(ticket.at)} ({orderStatus(ticket.status)})
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+
   return (
     <div>
       <PageBar
@@ -413,20 +589,23 @@ export default async function MoneyHistoryPage({
                 </thead>
                 <tbody>
                   {rows.map((row, index) => (
-                    <tr key={`${row.source}-${row.at}-${index}`}>
+                    <Fragment key={`${row.source}-${row.at}-${index}`}>
+                    <tr>
                       <td className="muted col-time" style={{ whiteSpace: "nowrap" }}>{timeOf(row.at)}</td>
                       <td>
                         <span className={`v2-tag ${row.kind === "out" ? "red" : row.kind === "account" ? "amber" : "green"}`}>
-                          {tx(SOURCE_LABEL[row.source] ?? row.source)}
+                          {row.source === "session" && row.booking_kind
+                            ? tx(SESSION_KIND_LABEL[row.booking_kind])
+                            : tx(SOURCE_LABEL[row.source] ?? row.source)}
                         </span>
                       </td>
                       <td className="muted">
                         {row.booking_id ? (
                           <Link href={`/bookings/${row.booking_id}`} style={{ color: "inherit" }}>
-                            {row.detail || `${tx("جلسة")} #${row.booking_id}`}
+                            {detailText(row) === "—" ? `${tx("جلسة")} #${row.booking_id}` : detailText(row)}
                           </Link>
                         ) : (
-                          row.detail || "—"
+                          detailText(row)
                         )}
                         {row.on_account > 0 ? (
                           <div style={{ fontSize: 11, color: "#b45309" }}>
@@ -471,9 +650,23 @@ export default async function MoneyHistoryPage({
                       <td className="muted col-staff">{row.staff ?? "—"}</td>
                       <td className="muted col-shift">{row.shift_id ? shiftsByDay.get(row.shift_id) ?? `#${row.shift_id}` : "—"}</td>
                     </tr>
+                    {row.source === "session" ? (
+                      <tr>
+                        <td colSpan={7} style={{ paddingTop: 0, background: "#fdfaf7" }}>
+                          {sessionBreakdown(row)}
+                        </td>
+                      </tr>
+                    ) : null}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
+              <p style={{ fontSize: 12, color: "#6a5b53", margin: "10px 4px 0", lineHeight: 1.6 }}>
+                {t2(
+                  "تحت كل جلسة كل اللي دخل في حسابها: وقت الدخول والخروج، المدة، الجلوس، أصناف الكافيه بوقت كل صنف، الخصم، المدفوع والباقي، وساعات الباقة. السيستم بيسجل مين فتح الجلسة، لكن مين قفلها واخد الفلوس مش متسجل.",
+                  "Under each session is everything that made up its money: in and out time, duration, seat charge, each cafe item with the time it was ordered, the discount, what was paid and the change, and package hours. The system records who opened the session; who closed it and took the money is not recorded.",
+                )}
+              </p>
             </div>
           )}
         </Panel>

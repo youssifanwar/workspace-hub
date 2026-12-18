@@ -87,10 +87,12 @@ const actions: Labels = {
   meeting_room_walk_in_started: ["بدء جلسة غرفة بدون حجز", "Walk-in room session started"],
 };
 
-type Kind = "money" | "percent" | "date" | "text" | "user" | "bool" | "hours";
+type Kind = "money" | "percent" | "date" | "text" | "user" | "bool" | "hours" | "minutes";
 const fields: Record<string, [string, string, Kind?]> = {
   customer: ["العميل", "Customer"],
   location: ["المكان", "Location"],
+  booking_kind: ["نوع الحجز", "Booking type"],
+  duration_minutes: ["المدة", "Duration", "minutes"],
   seat_money: ["سعر الجلوس", "Seat charge", "money"],
   orders_money: ["طلبات الكافيه", "Café orders", "money"],
   discount_money: ["الخصم", "Discount", "money"],
@@ -215,6 +217,10 @@ const values: Labels = {
   refund: ["استرداد", "Refund"],
   staff: ["الموظف", "Staff"],
   qr: ["طلب QR", "QR order"],
+  desk: ["جلسة مساحة", "Desk session"],
+  room: ["قاعة اجتماعات", "Meeting room"],
+  day_pass: ["داي باس", "Day pass"],
+  package: ["جلسة من باقة", "Package session"],
   purchase: ["شراء", "Purchase"],
   usage: ["استخدام", "Usage"],
   reversal: ["عكس حركة", "Reversal"],
@@ -369,13 +375,19 @@ export default async function ShiftLogPage({
     if (kind === "money" && Number.isFinite(Number(value))) return `${money.format(Number(value))} ${f.cur}`;
     if (kind === "percent" && Number.isFinite(Number(value))) return `${f.number(Number(value))}%`;
     if (kind === "hours" && Number.isFinite(Number(value))) return `${f.number(Number(value))} ${l(["ساعة", "h"])}`;
+    if (kind === "minutes" && Number.isFinite(Number(value))) {
+      const minutes = Number(value);
+      const h = Math.floor(minutes / 60);
+      const m = minutes % 60;
+      return f.en ? (h > 0 ? `${h}h ${m}m` : `${m}m`) : h > 0 ? `${h} س ${m} د` : `${m} د`;
+    }
     if (kind === "date") {
       const d = new Date(String(value));
       return Number.isNaN(d.getTime()) ? String(value) : `${f.date(d, tz)} ${f.time(d, tz)}`;
     }
     if (kind === "user") return nameById.get(Number(value)) ?? `#${value}`;
     if (kind === "bool") return value ? l(["نعم", "Yes"]) : l(["لا", "No"]);
-    if (["status", "type", "source", "method", "action", "category", "role", "refund"].includes(key)) {
+    if (["status", "type", "source", "method", "action", "category", "role", "refund", "booking_kind"].includes(key)) {
       const hit = values[String(value)];
       if (hit) return l(hit);
     }

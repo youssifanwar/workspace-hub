@@ -91,7 +91,18 @@ export async function getShiftLog(w: LogWindow): Promise<{ events: LogEvent[]; t
                'discount_money', case when b.discount > 0 then b.discount end,
                'total_money', b.total, 'paid_money', b.paid_amount, 'change_money', b.change_amount,
                'method', b.payment_method::text, 'package_hours', b.subscription_hours_used,
-               'opened_by', ou.full_name, 'status', b.status::text))
+               'opened_by', ou.full_name, 'status', b.status::text,
+               'booking_kind',
+                 case
+                   when exists (select 1 from meeting_room_reservations r where r.booking_id = b.id)
+                     or coalesce(d.type::text, '') = 'meeting_room' then 'room'
+                   when b.subscription_id is not null or coalesce(b.subscription_hours_used, 0) > 0 then 'package'
+                   when coalesce(b.billing_note, '') ilike '%Day Pass%' then 'day_pass'
+                   else 'desk'
+                 end,
+               'duration_minutes',
+                 case when b.checked_in_at is not null
+                      then round(extract(epoch from (b.checked_out_at - b.checked_in_at)) / 60)::int end))
         from bookings b
         join customers c on c.id = b.customer_id
         left join desks d on d.id = b.desk_id

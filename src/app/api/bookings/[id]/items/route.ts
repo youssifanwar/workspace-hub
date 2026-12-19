@@ -14,7 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isOwner } from "@/lib/auth";
 
 import { ensureShiftForWork } from "@/lib/shift";
 
@@ -275,6 +275,7 @@ export async function POST(
            * active shift so an old session cannot be edited from a new shift.
            */
           if (
+            !isOwner(user) &&
             booking.shiftId !==
             shift.id
           ) {
@@ -627,6 +628,7 @@ export async function PATCH(
           }
 
           if (
+            !isOwner(user) &&
             booking.shiftId !==
             shift.id
           ) {
@@ -926,6 +928,7 @@ export async function DELETE(
           }
 
           if (
+            !isOwner(user) &&
             booking.shiftId !==
             shift.id
           ) {

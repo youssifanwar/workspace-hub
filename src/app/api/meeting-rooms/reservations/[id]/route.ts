@@ -15,7 +15,7 @@ import {
   meetingRoomReservations,
 } from "@/db/schema";
 
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isOwner } from "@/lib/auth";
 
 import { ensureShiftForWork } from "@/lib/shift";
 import { getSetting } from "@/lib/settings";
@@ -1092,7 +1092,7 @@ export async function DELETE(
           .limit(1);
 
         if (booking && booking.status === "active") {
-          if (booking.shiftId !== activeShift.id) {
+          if (!isOwner(user) && booking.shiftId !== activeShift.id) {
             throw new Error(
               "This session does not belong to your active shift.",
             );

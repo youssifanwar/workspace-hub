@@ -14,7 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isOwner } from "@/lib/auth";
 import { ensureShiftForWork } from "@/lib/shift";
 
 export async function DELETE(
@@ -182,7 +182,8 @@ export async function DELETE(
             };
           }
 
-          if (booking.shiftId !== activeShift.id) {
+          // The owner may work on a session from an earlier shift.
+          if (!isOwner(user) && booking.shiftId !== activeShift.id) {
             throw new CancellationError(
               "This session does not belong to your active shift",
               403,

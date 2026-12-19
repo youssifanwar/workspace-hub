@@ -16,7 +16,7 @@ import {
   sql,
 } from "drizzle-orm";
 
-import { getCurrentUser, canManage } from "@/lib/auth";
+import { getCurrentUser, canManage, isOwner } from "@/lib/auth";
 import { ensureShiftForWork } from "@/lib/shift";
 import {
   applyBalanceChange,
@@ -404,7 +404,9 @@ export async function POST(
             );
           }
 
-          if (booking.shiftId !== activeShift.id) {
+          // The owner may close a session from an earlier shift; the money
+          // still lands in the shift that is open now.
+          if (!isOwner(user) && booking.shiftId !== activeShift.id) {
             throw new CheckoutError(
               "This session does not belong to your active shift",
               403,

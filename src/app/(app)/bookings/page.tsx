@@ -2,9 +2,9 @@ import { PageBar, StatStrip, Panel } from "../_components/ui";
 import { db } from "@/db";
 import { bookingItems, bookings, customers } from "@/db/schema";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isOwner } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { getShiftForWork } from "@/lib/shift";
 import { getLang } from "@/lib/i18n";
 import { makeFmt } from "@/lib/i18n-shared";
 import {
@@ -45,11 +45,12 @@ export default async function BookingsPage() {
   }
 
   const activeShift =
-    await getActiveShiftForUser(
-      user.id,
+    await getShiftForWork(
+      user,
     );
 
-  if (!activeShift) {
+  // The owner works without a shift; staff still need one.
+  if (!activeShift && !isOwner(user)) {
     redirect("/shift");
   }
 

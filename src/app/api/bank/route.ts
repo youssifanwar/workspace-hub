@@ -17,7 +17,7 @@ import {
 } from "@/lib/auth";
 
 import {
-  getActiveShiftForUser,
+  ensureShiftForWork,
 } from "@/lib/shift";
 
 export const dynamic =
@@ -305,9 +305,7 @@ export async function POST(
      * ---------------------------------------------------------------------- */
 
     const shift =
-      await getActiveShiftForUser(
-        user.id,
-      );
+      await ensureShiftForWork(user);
 
     if (!shift) {
       return NextResponse.json(
@@ -376,6 +374,7 @@ export async function POST(
           }
 
           if (
+            !isOwner(user) &&
             lockedShift.userId !==
             user.id
           ) {

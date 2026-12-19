@@ -92,7 +92,8 @@ export default function Sidebar({
                 <div className="x-nav-label">{tr(lang, group)}</div>
                 {groupItems.map((item) => {
                   const isActive = pathname === item.href || pathname.startsWith(`${item.href}/`);
-                  const disabled = Boolean(item.needsShift && !hasShift);
+                  // The owner never gets a locked item: they work without a shift.
+                  const disabled = Boolean(item.needsShift && !hasShift && !isOwner);
                   const href = disabled ? "/shift" : item.href;
                   return (
                     <Link

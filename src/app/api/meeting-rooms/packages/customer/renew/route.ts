@@ -11,7 +11,7 @@ import {
 
 import { getCurrentUser } from "@/lib/auth";
 import { applyBalanceChange, BalanceError } from "@/lib/customer-balance";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 import { loadTimezone } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const shift = await getActiveShiftForUser(user.id);
+    const shift = await ensureShiftForWork(user);
 
     if (!shift) {
       return NextResponse.json(

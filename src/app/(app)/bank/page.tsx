@@ -6,7 +6,7 @@ import { db } from "@/db";
 import { bankTransactions, users } from "@/db/schema";
 import { getCurrentUser, isOwner } from "@/lib/auth";
 import { formatMoney, getSetting } from "@/lib/settings";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { getShiftForWork } from "@/lib/shift";
 
 import { getLang } from "@/lib/i18n";
 import { makeFmt } from "@/lib/i18n-shared";
@@ -40,9 +40,10 @@ export default async function BankPage() {
     notFound();
   }
 
-  const shift = await getActiveShiftForUser(user.id);
+  const shift = await getShiftForWork(user);
 
-  if (!shift) {
+  // The owner works without a shift; staff still need one.
+  if (!shift && !isOwner(user)) {
     redirect("/shift");
   }
 

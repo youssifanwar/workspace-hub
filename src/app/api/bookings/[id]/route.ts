@@ -15,7 +15,7 @@ import {
 } from "drizzle-orm";
 
 import { getCurrentUser } from "@/lib/auth";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 
 export async function DELETE(
   _req: Request,
@@ -47,9 +47,7 @@ export async function DELETE(
     }
 
     const activeShift =
-      await getActiveShiftForUser(
-        user.id,
-      );
+      await ensureShiftForWork(user);
 
     if (!activeShift) {
       return NextResponse.json(
@@ -465,7 +463,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const activeShift = await getActiveShiftForUser(user.id);
+    const activeShift = await ensureShiftForWork(user);
     if (!activeShift) {
       return NextResponse.json({ error: "No active shift" }, { status: 400 });
     }

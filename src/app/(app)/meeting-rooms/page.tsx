@@ -10,9 +10,9 @@ import {
   meetingRoomReservations,
   products,
 } from "@/db/schema";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isOwner } from "@/lib/auth";
 import { getSetting } from "@/lib/settings";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { getShiftForWork } from "@/lib/shift";
 import { loadTimezone } from "@/lib/timezone";
 
 import MeetingRoomsHub from "./MeetingRoomsHub";
@@ -28,8 +28,9 @@ export default async function MeetingRoomsPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
 
-  const activeShift = await getActiveShiftForUser(user.id);
-  if (!activeShift) redirect("/shift");
+  const activeShift = await getShiftForWork(user);
+  // The owner works without a shift; staff still need one.
+  if (!activeShift && !isOwner(user)) redirect("/shift");
 
   const timeZone = await loadTimezone();
   const now = new Date();

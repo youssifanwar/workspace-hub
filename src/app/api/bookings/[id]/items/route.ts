@@ -16,7 +16,7 @@ import {
 
 import { getCurrentUser } from "@/lib/auth";
 
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 
 /* -------------------------------------------------------------------------- */
 /* HELPERS                                                                    */
@@ -126,9 +126,7 @@ export async function POST(
     }
 
     const shift =
-      await getActiveShiftForUser(
-        user.id,
-      );
+      await ensureShiftForWork(user);
 
     if (!shift) {
       return NextResponse.json(
@@ -497,9 +495,7 @@ export async function PATCH(
     }
 
     const shift =
-      await getActiveShiftForUser(
-        user.id,
-      );
+      await ensureShiftForWork(user);
 
     if (!shift) {
       return NextResponse.json(
@@ -831,9 +827,7 @@ export async function DELETE(
     }
 
     const shift =
-      await getActiveShiftForUser(
-        user.id,
-      );
+      await ensureShiftForWork(user);
 
     if (!shift) {
       return NextResponse.json(

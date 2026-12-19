@@ -12,7 +12,7 @@ import {
 } from "@/db/schema";
 
 import { getCurrentUser } from "@/lib/auth";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 
 export const dynamic = "force-dynamic";
 
@@ -218,7 +218,7 @@ export async function POST(
     }
 
     const shift =
-      await getActiveShiftForUser(user.id);
+      await ensureShiftForWork(user);
 
     if (!shift) {
       return NextResponse.json(

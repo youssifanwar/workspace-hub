@@ -18,7 +18,7 @@ import {
   meetingRoomPackageUsageLedger,
 } from "@/db/schema";
 
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 import { applyBalanceChange, BalanceError } from "@/lib/customer-balance";
 import { loadTimezone } from "@/lib/timezone";
 
@@ -500,7 +500,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const shift = await getActiveShiftForUser(user.id);
+    const shift = await ensureShiftForWork(user);
     if (!shift) {
       throw new SaleError(
         "No active shift. Open a shift before selling a package.",

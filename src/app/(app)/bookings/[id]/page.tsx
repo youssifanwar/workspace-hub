@@ -15,8 +15,8 @@ import {
   eq,
   sql,
 } from "drizzle-orm";
-import { getCurrentUser } from "@/lib/auth";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { getCurrentUser, isOwner } from "@/lib/auth";
+import { getShiftForWork } from "@/lib/shift";
 import {
   redirect,
   notFound,
@@ -40,11 +40,12 @@ export default async function BookingDetail({
   }
 
   const shift =
-    await getActiveShiftForUser(
-      user.id,
+    await getShiftForWork(
+      user,
     );
 
-  if (!shift) {
+  // The owner works without a shift; staff still need one.
+  if (!shift && !isOwner(user)) {
     redirect("/shift");
   }
 

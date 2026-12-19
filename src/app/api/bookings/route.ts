@@ -23,7 +23,7 @@ import {
 } from "@/lib/auth";
 
 import {
-  getActiveShiftForUser,
+  ensureShiftForWork,
 } from "@/lib/shift";
 
 import {
@@ -184,9 +184,7 @@ export async function POST(
     /* ---------------------------------------------------------------------- */
 
     const activeShift =
-      await getActiveShiftForUser(
-        user.id,
-      );
+      await ensureShiftForWork(user);
 
     if (!activeShift) {
       return NextResponse.json(

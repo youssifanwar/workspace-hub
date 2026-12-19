@@ -16,7 +16,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { deleteGoogleCalendarEvent } from "@/lib/google-calendar";
 import { computeOvertimeAmount } from "@/lib/overtime";
 import { getSetting } from "@/lib/settings";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 import { applyBalanceChange } from "@/lib/customer-balance";
 
 export const dynamic = "force-dynamic";
@@ -95,7 +95,7 @@ export async function POST(
     }
 
 
-    const activeShift = await getActiveShiftForUser(user.id);
+    const activeShift = await ensureShiftForWork(user);
 
     if (!activeShift) {
       return NextResponse.json(

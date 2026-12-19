@@ -17,7 +17,7 @@ import {
 
 import { getCurrentUser } from "@/lib/auth";
 
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 import { getSetting } from "@/lib/settings";
 
 import {
@@ -97,7 +97,7 @@ export async function PATCH(
     }
 
 
-    const activeShift = await getActiveShiftForUser(user.id);
+    const activeShift = await ensureShiftForWork(user);
 
     if (!activeShift) {
       return NextResponse.json(
@@ -1014,7 +1014,7 @@ export async function DELETE(
       );
     }
 
-    const activeShift = await getActiveShiftForUser(user.id);
+    const activeShift = await ensureShiftForWork(user);
 
     if (!activeShift) {
       return NextResponse.json(

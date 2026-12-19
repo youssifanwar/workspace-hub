@@ -17,7 +17,7 @@ import {
 } from "drizzle-orm";
 
 import { getCurrentUser, canManage } from "@/lib/auth";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 import {
   applyBalanceChange,
   BalanceError,
@@ -124,9 +124,7 @@ export async function POST(
     }
 
     const shift =
-      await getActiveShiftForUser(
-        user.id,
-      );
+      await ensureShiftForWork(user);
 
     if (!shift) {
       return NextResponse.json(
@@ -141,9 +139,7 @@ export async function POST(
     }
 
     const activeShift =
-      await getActiveShiftForUser(
-        user.id,
-      );
+      await ensureShiftForWork(user);
 
     if (!activeShift) {
       return NextResponse.json(

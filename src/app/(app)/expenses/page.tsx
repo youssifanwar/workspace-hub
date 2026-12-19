@@ -4,9 +4,9 @@ import { redirect } from "next/navigation";
 
 import { db } from "@/db";
 import { expenses, manualIncomes, users } from "@/db/schema";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isOwner } from "@/lib/auth";
 import { formatMoney, getSetting } from "@/lib/settings";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { getShiftForWork } from "@/lib/shift";
 import { getExpectedDrawerCash } from "@/lib/drawer-cash";
 
 import { getLang } from "@/lib/i18n";
@@ -53,14 +53,19 @@ export default async function ExpensesPage({
     redirect("/login");
   }
 
-  const shift = await getActiveShiftForUser(user.id);
+  const shift = await getShiftForWork(user);
 
-  if (!shift) {
+  // The owner works without a shift; staff still need one.
+  if (!shift && !isOwner(user)) {
     redirect("/shift");
   }
 
+  const shiftId = shift?.id ?? null;
+
   const currency = await getSetting("currency");
-  const expectedCash = await getExpectedDrawerCash(db, shift.id, Number(shift.openingCash) || 0).catch(() => null);
+  const expectedCash = shiftId
+    ? await getExpectedDrawerCash(db, shiftId, Number(shift?.openingCash) || 0).catch(() => null)
+    : null;
   const { tab } = await searchParams;
   const isIncome = tab === "income";
 
@@ -126,11 +131,11 @@ export default async function ExpensesPage({
     db
       .select({ total: sql<string>`coalesce(sum(${expenses.amount}), 0)` })
       .from(expenses)
-      .where(eq(expenses.shiftId, shift.id)),
+      .where(shiftId ? eq(expenses.shiftId, shiftId) : sql`false`),
     db
       .select({ total: sql<string>`coalesce(sum(${manualIncomes.amount}), 0)` })
       .from(manualIncomes)
-      .where(eq(manualIncomes.shiftId, shift.id)),
+      .where(shiftId ? eq(manualIncomes.shiftId, shiftId) : sql`false`),
   ]);
   const incomeTotal = safeNumber(incomeTotalsRow[0]?.total);
   const shiftExpenseTotal = safeNumber(shiftExpenseRow[0]?.total);

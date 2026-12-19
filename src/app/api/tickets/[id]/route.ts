@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 
 export const dynamic = "force-dynamic";
 
@@ -155,7 +155,7 @@ export async function PATCH(
     );
   }
 
-  const activeShift = await getActiveShiftForUser(user.id);
+  const activeShift = await ensureShiftForWork(user);
 
   if (!activeShift) {
     return NextResponse.json(

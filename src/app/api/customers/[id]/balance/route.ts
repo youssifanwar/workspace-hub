@@ -4,7 +4,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLogs, customerBalanceTransactions, customers, users } from "@/db/schema";
 import { canManage, getCurrentUser } from "@/lib/auth";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 import { applyBalanceChange, BalanceError } from "@/lib/customer-balance";
 
 export const dynamic = "force-dynamic";
@@ -113,7 +113,7 @@ export async function POST(
         );
       }
 
-      const shift = await getActiveShiftForUser(user.id);
+      const shift = await ensureShiftForWork(user);
       if (!shift) {
         return NextResponse.json(
           { error: "Open a shift before taking a top-up." },

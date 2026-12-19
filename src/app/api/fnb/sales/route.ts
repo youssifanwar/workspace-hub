@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLogs } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 
 export const dynamic = "force-dynamic";
 
@@ -204,7 +204,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const activeShift = await getActiveShiftForUser(user.id);
+    const activeShift = await ensureShiftForWork(user);
 
     if (!activeShift) {
       return NextResponse.json(

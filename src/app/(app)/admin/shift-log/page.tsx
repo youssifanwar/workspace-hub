@@ -80,6 +80,7 @@ const actions: Labels = {
   account_updated: ["تعديل بيانات حساب", "Account edited"],
   customer_created: ["تسجيل عميل", "Customer registered"],
   customer_updated: ["تعديل بيانات عميل", "Customer details edited"],
+  shift_auto_opened: ["فتح شيفت تلقائي للمالك", "Shift opened automatically for the owner"],
   meeting_room_reservation_created: ["حجز غرفة", "Room reservation created"],
   meeting_room_reservation_checked_in: ["دخول حجز غرفة", "Room reservation checked in"],
   meeting_room_reservation_cancelled: ["إلغاء حجز غرفة", "Room reservation cancelled"],

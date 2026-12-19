@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLogs, manualIncomes } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 
 export const dynamic = "force-dynamic";
 
@@ -68,7 +68,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Note is too long." }, { status: 400 });
   }
 
-  const shift = await getActiveShiftForUser(user.id);
+  const shift = await ensureShiftForWork(user);
   if (!shift) {
     return NextResponse.json(
       { error: "No active shift. Open a shift first." },
@@ -80,7 +80,7 @@ export async function POST(req: Request) {
     const created = await db.transaction(async (tx) => {
       // Lock the shift row so income can't be added while the shift closes.
       const locked = await tx.execute(
-        sql`SELECT closed_at FROM shifts WHERE id = ${shift.id} AND user_id = ${user.id} FOR UPDATE`,
+        sql`SELECT closed_at FROM shifts WHERE id = ${shift.id} FOR UPDATE`,
       );
       const row = locked.rows?.[0] as { closed_at?: unknown } | undefined;
       if (!row || row.closed_at !== null) {

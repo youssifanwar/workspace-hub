@@ -19,7 +19,7 @@ import {
 } from "@/db/schema";
 
 import { getCurrentUser } from "@/lib/auth";
-import { getActiveShiftForUser } from "@/lib/shift";
+import { ensureShiftForWork } from "@/lib/shift";
 import {
   applyBalanceChange,
   BalanceError,
@@ -444,9 +444,7 @@ export async function POST(
     /* ---------------------------------------------------------------------- */
 
     const shift =
-      await getActiveShiftForUser(
-        user.id,
-      );
+      await ensureShiftForWork(user);
 
     if (!shift) {
       throw new ApiError(

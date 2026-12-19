@@ -79,6 +79,7 @@ const actions: Labels = {
   user_updated: ["تعديل مستخدم", "User edited"],
   account_updated: ["تعديل بيانات حساب", "Account edited"],
   customer_created: ["تسجيل عميل", "Customer registered"],
+  customer_updated: ["تعديل بيانات عميل", "Customer details edited"],
   meeting_room_reservation_created: ["حجز غرفة", "Room reservation created"],
   meeting_room_reservation_checked_in: ["دخول حجز غرفة", "Room reservation checked in"],
   meeting_room_reservation_cancelled: ["إلغاء حجز غرفة", "Room reservation cancelled"],

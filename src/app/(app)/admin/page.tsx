@@ -116,6 +116,7 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
         checkedOutAt: bookings.checkedOutAt,
         total: bookings.total,
         ordersTotal: bookings.ordersTotal,
+        discount: bookings.discount,
         method: bookings.paymentMethod,
         shiftId: bookings.shiftId,
         staff: users.fullName,
@@ -181,6 +182,28 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
       closing: d.closingCash == null ? null : num(d.closingCash),
     });
   }
+  // Discounts are the owner's business: they never appear on the staff shift
+  // pages, only here.
+  const shiftDiscountRows = shiftRows.length
+    ? await db
+        .select({
+          shiftId: bookings.shiftId,
+          discount: sql<string>`coalesce(sum(${bookings.discount}), 0)`,
+        })
+        .from(bookings)
+        .where(
+          sql`${bookings.status} = 'closed' and ${bookings.shiftId} in (${sql.join(
+            shiftRows.map((row) => sql`${row.id}`),
+            sql`, `,
+          )})`,
+        )
+        .groupBy(bookings.shiftId)
+    : [];
+
+  const discountByShift = new Map(
+    shiftDiscountRows.map((row) => [row.shiftId, Number(row.discount ?? 0)]),
+  );
+
   const handoversInRange = handoverRows.filter((h) => h.createdAt >= from);
 
   // A closed booking can be a desk session, a meeting room, a day pass or hours
@@ -254,7 +277,7 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
         {shiftRows.length === 0 ? <div className="x-empty">{tx("مفيش شيفتات في الفترة دي.")}</div> : (
           <div className="x-table-wrap">
             <table className="x-table">
-              <thead><tr><th>{tx("الشيفت")}</th><th>{tx("فتحه")}</th><th>{tx("من")}</th><th>{tx("إلى")}</th><th>{tx("المدة")}</th><th>{tx("كاش افتتاحي")}</th><th>{tx("كاش الإقفال")}</th><th>{tx("اتسلّم لـ")}</th><th>{tx("فرق الكاش")}</th><th /></tr></thead>
+              <thead><tr><th>{tx("الشيفت")}</th><th>{tx("فتحه")}</th><th>{tx("من")}</th><th>{tx("إلى")}</th><th>{tx("المدة")}</th><th>{tx("كاش افتتاحي")}</th><th>{tx("كاش الإقفال")}</th><th>{tx("الخصومات")}</th><th>{tx("اتسلّم لـ")}</th><th>{tx("فرق الكاش")}</th><th /></tr></thead>
               <tbody>
                 {shiftRows.map((s) => {
                   const h = handoverByShift.get(s.id);
@@ -267,6 +290,7 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
                       <td className="x-num">{f.duration(s.openedAt, s.closedAt)}</td>
                       <td className="x-num">{f.money(Number(s.openingCash))}</td>
                       <td className="x-num">{s.closingCash == null ? "—" : f.money(Number(s.closingCash))}</td>
+                      <td className="x-num">{f.money(discountByShift.get(s.id) ?? 0)}</td>
                       <td>{h ? <span className="x-pill violet">{h.to}</span> : s.closedAt ? <span className="x-pill">{tx("اتقفل من غير تسليم")}</span> : "—"}</td>
                       <td className="x-num">{h && h.diff != null ? (h.diff === 0 ? <span className="x-pill green">{tx("مظبوط")}</span> : <span className={`x-pill ${h.diff < 0 ? "red" : "amber"}`} dir="ltr">{h.diff > 0 ? "+" : ""}{f.number(h.diff)}</span>) : "—"}</td>
                       <td><Link href={`/shift/summary/${s.id}`} className="x-link">{tx("ملخص")}</Link></td>
@@ -343,7 +367,7 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
         {sessionRows.length === 0 ? <div className="x-empty">{tx("مفيش جلسات في الفترة دي.")}</div> : (
           <div className="x-table-wrap">
             <table className="x-table">
-              <thead><tr><th>{tx("العميل")}</th><th>{tx("دخل")}</th><th>{tx("خرج")}</th><th>{tx("المدة")}</th><th>{tx("فتحها")}</th><th>{tx("الكافيه")}</th><th>{tx("الدفع")}</th><th>{tx("الإجمالي")}</th></tr></thead>
+              <thead><tr><th>{tx("العميل")}</th><th>{tx("دخل")}</th><th>{tx("خرج")}</th><th>{tx("المدة")}</th><th>{tx("فتحها")}</th><th>{tx("الكافيه")}</th><th>{tx("الخصم")}</th><th>{tx("الدفع")}</th><th>{tx("الإجمالي")}</th></tr></thead>
               <tbody>
                 {sessionRows.map((b) => (
                   <tr key={b.id}>
@@ -353,6 +377,7 @@ export default async function OwnerAdminPage({ searchParams }: { searchParams: P
                     <td className="x-num">{b.checkedInAt ? f.duration(b.checkedInAt, b.checkedOutAt) : "—"}</td>
                     <td>{b.staff ?? "—"}<span className="x-row-sub x-num"> · {tx("ش")}#{b.shiftId}</span></td>
                     <td className="x-num">{f.money(Number(b.ordersTotal ?? 0))}</td>
+                    <td className="x-num">{Number(b.discount ?? 0) > 0 ? f.money(Number(b.discount)) : "—"}</td>
                     <td>{b.status === "active" ? "—" : f.pay(b.method)}</td>
                     <td className="font-bold x-num">{b.status === "active" ? "—" : f.money(Number(b.total ?? 0))}</td>
                   </tr>

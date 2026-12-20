@@ -228,6 +228,7 @@ export default async function ShiftPage() {
         revenue: sql<string>`coalesce(sum(${bookings.total}), 0)`,
         seat: sql<string>`coalesce(sum(${bookings.seatCharge}), 0)`,
         orders: sql<string>`coalesce(sum(${bookings.ordersTotal}), 0)`,
+        discount: sql<string>`coalesce(sum(${bookings.discount}), 0)`,
       })
       .from(bookings)
       .where(
@@ -339,12 +340,24 @@ export default async function ShiftPage() {
   const bookingRevenue = safeMoney(totalsRow[0]?.revenue);
   const seatTotal = safeMoney(totalsRow[0]?.seat);
   const bookingOrdersTotal = safeMoney(totalsRow[0]?.orders);
+  const discountTotal = safeMoney(totalsRow[0]?.discount);
   const otherRevenue = (otherRevenueRows as { rows?: Array<Record<string, unknown>> }).rows?.[0] ?? {};
   const directFnbTotal = safeMoney(otherRevenue.direct_fnb);
   const packageSalesTotal = safeMoney(otherRevenue.packages);
   const manualIncomeTotal = safeMoney(otherRevenue.manual_income);
   const ordersTotal = Math.round((bookingOrdersTotal + directFnbTotal) * 100) / 100;
   const revenue = Math.round((bookingRevenue + directFnbTotal + packageSalesTotal + manualIncomeTotal) * 100) / 100;
+
+  /*
+   * Money after discounts, so seat charges + F&B add up to the total revenue.
+   * The session discount comes off the seat line first, then the F&B line.
+   * Stored amounts are untouched; this only decides what is printed.
+   */
+  const seatNet = Math.max(0, Math.round((seatTotal - discountTotal) * 100) / 100);
+  const ordersNet = Math.max(
+    0,
+    Math.round((ordersTotal - Math.max(0, discountTotal - seatTotal)) * 100) / 100,
+  );
   const totalExpenses = safeMoney(expensesRow[0]?.total);
   const cashExpensesTotal = safeMoney(cashExpensesRow[0]?.total);
   const bankDeposits = safeMoney(bankRow[0]?.deposits);
@@ -389,8 +402,14 @@ export default async function ShiftPage() {
       <StatStrip
         items={[
           { label: tx("Bookings this shift"), value: String(bookingsCount), tone: "slate" },
-          { label: tx("Seat charges"), value: f.money(seatTotal), tone: "brand" },
-          { label: tx("F&B sales"), value: f.money(ordersTotal), hint: `${tx("Direct POS included:")} ${f.money(directFnbTotal)}`, tone: "amber" },
+          { label: tx("Seat charges"), value: f.money(seatNet), tone: "brand" },
+          { label: tx("F&B sales"), value: f.money(ordersNet), hint: `${tx("Direct POS included:")} ${f.money(directFnbTotal)}`, tone: "amber" },
+          ...(packageSalesTotal > 0
+            ? [{ label: tx("Packages"), value: f.money(packageSalesTotal), tone: "slate" as const }]
+            : []),
+          ...(manualIncomeTotal > 0
+            ? [{ label: tx("Other income"), value: f.money(manualIncomeTotal), tone: "slate" as const }]
+            : []),
           { label: tx("Total revenue"), value: f.money(revenue), tone: "green" },
         ]}
       />

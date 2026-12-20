@@ -157,6 +157,9 @@ export default async function ShiftSummary({
         orders: sql<string>`
           coalesce(sum(${bookings.ordersTotal}), 0)
         `,
+        discount: sql<string>`
+          coalesce(sum(${bookings.discount}), 0)
+        `,
       })
       .from(bookings)
       .where(
@@ -330,6 +333,10 @@ export default async function ShiftSummary({
     totalsRow[0]?.orders,
   );
 
+  const discountTotal = safeMoney(
+    totalsRow[0]?.discount,
+  );
+
   const directFnbTotalsRow =
     (fnbTotalsRows as { rows?: Array<Record<string, unknown>> }).rows?.[0];
 
@@ -349,6 +356,22 @@ export default async function ShiftSummary({
   const ordersTotal = Math.round(
     (bookingOrdersTotal + directFnbTotal) * 100,
   ) / 100;
+
+  /*
+   * The staff page shows money after discounts, so seat charges + F&B add up
+   * to the total revenue with nothing left over. Session discounts come off
+   * the seat line first, and anything left over comes off the F&B line. The
+   * stored amounts are untouched - this only decides what is printed.
+   */
+  const seatNet = Math.max(
+    0,
+    Math.round((seatTotal - discountTotal) * 100) / 100,
+  );
+
+  const ordersNet = Math.max(
+    0,
+    Math.round((ordersTotal - Math.max(0, discountTotal - seatTotal)) * 100) / 100,
+  );
 
   const expensesTotal = expensesRows.reduce(
     (sum, expense) =>
@@ -502,8 +525,14 @@ export default async function ShiftSummary({
       <StatStrip
         items={[
           { label: tx("Total revenue"), value: f.money(revenue), tone: "green" },
-          { label: tx("Seat charges"), value: f.money(seatTotal), tone: "brand" },
-          { label: tx("F&B sales · session + direct POS"), value: f.money(ordersTotal), hint: `${tx("Direct POS included")}: ${f.money(directFnbTotal)}`, tone: "amber" },
+          { label: tx("Seat charges"), value: f.money(seatNet), tone: "brand" },
+          { label: tx("F&B sales · session + direct POS"), value: f.money(ordersNet), hint: `${tx("Direct POS included")}: ${f.money(directFnbTotal)}`, tone: "amber" },
+          ...(packageSalesTotal > 0
+            ? [{ label: tx("Packages"), value: f.money(packageSalesTotal), tone: "slate" as const }]
+            : []),
+          ...(manualIncomeTotal > 0
+            ? [{ label: tx("Other income"), value: f.money(manualIncomeTotal), tone: "slate" as const }]
+            : []),
           { label: tx("Expenses"), value: f.money(expensesTotal), tone: "red" },
         ]}
       />

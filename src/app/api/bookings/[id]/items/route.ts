@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 
 import {
+  auditLogs,
   bookings,
   bookingItems,
   products,
@@ -402,6 +403,19 @@ export async function POST(
             );
           }
 
+          await tx.insert(auditLogs).values({
+            userId: user.id,
+            action: "item_added",
+            entityType: "booking",
+            entityId: bookingId,
+            details: {
+              item: item.name,
+              quantity,
+              unit_price: item.unitPrice,
+              shiftId: shift.id,
+            },
+          });
+
           return item;
         },
       );
@@ -735,6 +749,20 @@ export async function PATCH(
             );
           }
 
+          await tx.insert(auditLogs).values({
+            userId: user.id,
+            action: "item_updated",
+            entityType: "booking",
+            entityId: bookingId,
+            details: {
+              item: item.name,
+              quantity_before: item.quantity,
+              quantity_after: quantity,
+              unit_price: item.unitPrice,
+              shiftId: shift.id,
+            },
+          });
+
           return updated;
         },
       );
@@ -963,7 +991,33 @@ export async function DELETE(
               .returning({
                 id:
                   bookingItems.id,
+
+                name:
+                  bookingItems.nameSnapshot,
+
+                unitPrice:
+                  bookingItems.unitPrice,
+
+                quantity:
+                  bookingItems.quantity,
               });
+
+          const removedItem = deleted[0];
+
+          if (removedItem) {
+            await tx.insert(auditLogs).values({
+              userId: user.id,
+              action: "item_removed",
+              entityType: "booking",
+              entityId: bookingId,
+              details: {
+                item: removedItem.name,
+                quantity: removedItem.quantity,
+                unit_price: removedItem.unitPrice,
+                shiftId: shift.id,
+              },
+            });
+          }
 
           /*
            * Idempotent DELETE:

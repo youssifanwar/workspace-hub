@@ -53,6 +53,8 @@ const actions: Labels = {
   session_checkout: ["إقفال جلسة وتحصيل", "Session checkout"],
   session_ended: ["إنهاء جلسة بدون تحصيل", "Session ended without payment"],
   item_added: ["صنف على جلسة", "Item added to a session"],
+  item_updated: ["تعديل كمية صنف على جلسة", "Item quantity changed on a session"],
+  item_removed: ["شيل صنف من جلسة", "Item removed from a session"],
   order_created: ["طلب كافيه جديد", "New café order"],
   order_ticket_cancelled: ["إلغاء طلب", "Order cancelled"],
   fnb_sale: ["بيع كافيه مباشر", "Direct café sale"],

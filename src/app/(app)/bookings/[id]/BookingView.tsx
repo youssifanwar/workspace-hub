@@ -189,6 +189,11 @@ export default function BookingView({
   const [busy, setBusy] =
     useState(false);
 
+  const [itemsError, setItemsError] =
+    useState<string | null>(
+      null,
+    );
+
   const [checkoutOpen, setCheckoutOpen] =
     useState(false);
 
@@ -515,14 +520,158 @@ export default function BookingView({
     }
   }
 
+  /*
+   * The list groups rows that share a name and price, so one visible line can
+   * be several booking_items rows. Set the group total on the first row and
+   * drop the rest, instead of setting one row and leaving the others behind.
+   */
   async function updateGroupedItem(
     item: GroupedItem,
     quantity: number,
   ) {
-    await updateItem(
-      item.id,
-      quantity,
-    );
+    if (busy) {
+      return;
+    }
+
+    const ids =
+      item.itemIds.length > 0
+        ? item.itemIds
+        : [item.id];
+
+    const target =
+      Math.max(
+        0,
+        quantity,
+      );
+
+    setBusy(true);
+    setItemsError(null);
+
+    try {
+      const remove = async (
+        id: number,
+      ) => {
+        const response =
+          await fetch(
+            `/api/bookings/${booking.id}/items?itemId=${id}`,
+            {
+              method:
+                "DELETE",
+            },
+          );
+
+        if (!response.ok) {
+          const data =
+            (await response
+              .json()
+              .catch(() => ({}))) as {
+              error?: string;
+            };
+
+          throw new Error(
+            data.error ||
+              `HTTP ${response.status}`,
+          );
+        }
+      };
+
+      if (target === 0) {
+        for (const id of ids) {
+          await remove(id);
+        }
+
+        setItems(
+          (previous) =>
+            previous.filter(
+              (entry) =>
+                !ids.includes(
+                  entry.id,
+                ),
+            ),
+        );
+
+        return;
+      }
+
+      const [
+        keepId,
+        ...extraIds
+      ] = ids;
+
+      for (const id of extraIds) {
+        await remove(id);
+      }
+
+      const response =
+        await fetch(
+          `/api/bookings/${booking.id}/items`,
+          {
+            method:
+              "PATCH",
+
+            headers: {
+              "Content-Type":
+                "application/json",
+            },
+
+            body: JSON.stringify({
+              itemId:
+                keepId,
+
+              quantity:
+                target,
+            }),
+          },
+        );
+
+      if (!response.ok) {
+        const data =
+          (await response
+            .json()
+            .catch(() => ({}))) as {
+            error?: string;
+          };
+
+        throw new Error(
+          data.error ||
+            `HTTP ${response.status}`,
+        );
+      }
+
+      setItems(
+        (previous) =>
+          previous
+            .filter(
+              (entry) =>
+                !extraIds.includes(
+                  entry.id,
+                ),
+            )
+            .map(
+              (entry) =>
+                entry.id ===
+                keepId
+                  ? {
+                      ...entry,
+
+                      quantity:
+                        target,
+                    }
+                  : entry,
+            ),
+      );
+    } catch (updateError) {
+      setItemsError(
+        updateError instanceof
+          Error
+          ? f.en
+            ? `Could not update the order: ${updateError.message}`
+            : `مقدرناش نعدل الطلب: ${updateError.message}`
+          : tx("Could not update the order."),
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -792,6 +941,12 @@ export default function BookingView({
               </span>
             )}
           </div>
+
+          {itemsError ? (
+            <div className="mb-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {itemsError}
+            </div>
+          ) : null}
 
           <div className="max-h-64 overflow-y-auto scroll-fade divide-soft">
             {groupedItems.length ===

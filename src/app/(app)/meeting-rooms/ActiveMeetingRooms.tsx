@@ -164,6 +164,10 @@ export default function ActiveMeetingRooms({
     useState<string | null>(null);
   const [cancellingId, setCancellingId] =
     useState<number | null>(null);
+  const [updatingItemId, setUpdatingItemId] =
+    useState<number | null>(null);
+  const [fnbError, setFnbError] =
+    useState<string | null>(null);
 
   const [pendingCancel, setPendingCancel] =
     useState<ActiveSession | null>(null);
@@ -357,6 +361,66 @@ export default function ActiveMeetingRooms({
       );
     } finally {
       setAddingProductId(null);
+    }
+  }
+
+  async function updateMeetingItem(
+    session: ActiveSession,
+    item: OrderItem,
+    nextQuantity: number,
+  ) {
+    if (!session.bookingId || updatingItemId !== null) return;
+
+    const target = Math.max(0, nextQuantity);
+    setUpdatingItemId(item.id);
+    setOrderError(null);
+    setOrderNotice(null);
+
+    try {
+      const response =
+        target === 0
+          ? await fetch(
+              `/api/bookings/${session.bookingId}/items?itemId=${item.id}`,
+              { method: "DELETE" },
+            )
+          : await fetch(
+              `/api/bookings/${session.bookingId}/items`,
+              {
+                method: "PATCH",
+                headers: {
+                  "Content-Type": "application/json",
+                  Accept: "application/json",
+                },
+                body: JSON.stringify({ itemId: item.id, quantity: target }),
+              },
+            );
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          data?.error || `HTTP ${response.status}`,
+        );
+      }
+
+      setOrderNotice(
+        target === 0
+          ? f.en
+            ? `${item.name} removed from the bill.`
+            : `تم شيل ${item.name} من الفاتورة.`
+          : f.en
+            ? `${item.name} is now ${target}.`
+            : `${item.name} بقت ${target}.`,
+      );
+      await load(true);
+    } catch (updateError) {
+      console.error("Update meeting room F&B item error:", updateError);
+      setFnbError(
+        updateError instanceof Error
+          ? updateError.message
+          : tx("Could not update this item."),
+      );
+    } finally {
+      setUpdatingItemId(null);
     }
   }
 
@@ -780,6 +844,36 @@ export default function ActiveMeetingRooms({
                                 {item.quantity} × {money(item.unitPrice)} {currency}
                               </div>
                             </div>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold disabled:opacity-40"
+                                onClick={() => void updateMeetingItem(session, item, item.quantity - 1)}
+                                disabled={updatingItemId !== null || checkingOut}
+                                aria-label={tx("Reduce quantity")}
+                              >
+                                −
+                              </button>
+                              <button
+                                type="button"
+                                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold disabled:opacity-40"
+                                onClick={() => void updateMeetingItem(session, item, item.quantity + 1)}
+                                disabled={updatingItemId !== null || checkingOut}
+                                aria-label={tx("Increase quantity")}
+                              >
+                                +
+                              </button>
+                              <button
+                                type="button"
+                                className="h-8 px-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 text-sm font-bold disabled:opacity-40"
+                                onClick={() => void updateMeetingItem(session, item, 0)}
+                                disabled={updatingItemId !== null || checkingOut}
+                                aria-label={tx("Remove item")}
+                              >
+                                ✕
+                              </button>
+                            </div>
+
                             <div className="font-bold tabular-nums text-slate-900">
                               {money(Number(item.unitPrice) * item.quantity)} {currency}
                             </div>
@@ -791,6 +885,12 @@ export default function ActiveMeetingRooms({
                         No F&amp;B orders yet. Staff can add items here even when the customer does not use the QR menu.
                       </div>
                     )}
+
+                    {fnbError ? (
+                      <div className="mx-4 mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                        {fnbError}
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
